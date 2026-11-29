@@ -189,10 +189,10 @@ def test_the_radio_is_powered_for_lora_and_the_gps_never_cuts_that_power(monkeyp
         radio.receive(0)
 
 
-def test_waveshare_hat_uses_spi0_ce0_and_documented_bcm_gpio(monkeypatch, tmp_path):
+def test_waveshare_hat_uses_manual_chip_select_for_every_spi_transfer(monkeypatch, tmp_path):
     device = tmp_path / "spidev0.0"
     device.write_text("")
-    requests, opened, closed, outputs = [], [], [], []
+    requests, opened, closed, outputs, selects = [], [], [], [], []
 
     class Lines:
         def get_value(self, pin):
@@ -201,9 +201,12 @@ def test_waveshare_hat_uses_spi0_ce0_and_documented_bcm_gpio(monkeypatch, tmp_pa
 
         def reconfigure_lines(self, config):
             outputs.append(config)
+            if 21 in config:
+                selects.append(config[21]["output_value"])
 
         def set_value(self, pin, value):
-            pass
+            if pin == 21:
+                selects.append(value)
 
         def release(self):
             closed.append("gpio")
@@ -224,6 +227,7 @@ def test_waveshare_hat_uses_spi0_ce0_and_documented_bcm_gpio(monkeypatch, tmp_pa
             opened.append((bus, chip_select))
 
         def xfer2(self, data):
+            assert self.no_cs is True and selects[-1] == "INACTIVE"
             result = [0] * len(data)
             if data[0] == 0x0D:
                 address = int.from_bytes(bytes(data[1:3]), "big")
@@ -247,14 +251,30 @@ def test_waveshare_hat_uses_spi0_ce0_and_documented_bcm_gpio(monkeypatch, tmp_pa
     radio = lora.WaveshareRadio(device)
     assert radio.open(US[0]) is radio
     assert opened == [(0, 0)]
-    assert list(requests[0][2]) == [(18, 20, 16, 6)]
+    assert list(requests[0][2]) == [(18, 20, 16, 6, 21)]
     assert (lora.WAVESHARE_RESET, lora.WAVESHARE_BUSY, lora.WAVESHARE_IRQ) == (18, 20, 16)
     assert lora.WAVESHARE_TXEN == 6
     assert any(config.get(6, {}).get("output_value") == "ACTIVE" for config in outputs)
     assert radio._spi.registers[0x08AC] == b"\x94"
     assert radio.receive(0) is None
     radio.close()
+    assert selects[0] == "ACTIVE"
+    assert selects[1:] == ["INACTIVE", "ACTIVE"] * ((len(selects) - 1) // 2)
     assert closed == ["spi", "gpio"]
+
+
+def test_waveshare_deasserts_chip_select_if_spi_transfer_fails():
+    events = []
+    radio = lora.WaveshareRadio()
+    radio._gpio = types.SimpleNamespace(active=lambda pin: False, set=lambda pin, value: events.append((pin, value)))
+
+    def fail(data):
+        raise OSError("SPI transfer failed")
+
+    radio._spi = types.SimpleNamespace(xfer2=fail)
+    with pytest.raises(OSError, match="SPI transfer failed"):
+        radio._command(0x11, read=1)
+    assert events == [(21, False), (21, True)]
 
 
 def test_a_supply_the_gps_switched_on_stays_on_while_the_radio_uses_it(monkeypatch, tmp_path):

@@ -27,7 +27,7 @@ MUX = Path("/sys/class/leds/ext_usb_gpio_fun/brightness")
 RESET, IRQ, BUSY = 26, 23, 22
 WAVESHARE_SPI_DEVICE = Path("/dev/spidev0.0")
 WAVESHARE_RESET, WAVESHARE_BUSY, WAVESHARE_IRQ = 18, 20, 16
-WAVESHARE_TXEN = 6
+WAVESHARE_TXEN, WAVESHARE_CS = 6, 21
 EXPANDER = 0x43
 IRQ_MASK = 0x0262
 BANDWIDTHS = {62500: 0x03, 125000: 0x04, 250000: 0x05, 500000: 0x06}
@@ -173,6 +173,9 @@ class _GpioV1:
     def output(self, pin, active):
         self.lines[pin].set_direction_output(int(active))
 
+    def set(self, pin, active):
+        self.lines[pin].set_value(int(active))
+
     def pulse_reset(self, stack, pins=(RESET, BUSY, IRQ)):
         reset = self.lines[pins[0]]
         reset.set_direction_output(0)
@@ -198,6 +201,10 @@ class _GpioV2:
         value = self.gpiod.line.Value.ACTIVE if active else self.gpiod.line.Value.INACTIVE
         self.lines.reconfigure_lines({pin: self.gpiod.LineSettings(
             direction=self.gpiod.line.Direction.OUTPUT, output_value=value)})
+
+    def set(self, pin, active):
+        value = self.gpiod.line.Value.ACTIVE if active else self.gpiod.line.Value.INACTIVE
+        self.lines.set_value(pin, value)
 
     def pulse_reset(self, stack, pins=(RESET, BUSY, IRQ)):
         gpiod = self.gpiod
@@ -235,7 +242,7 @@ class CapRadio:
 
     def __init__(self, rails, supply=power.RAILS[0], spi=SPI_DEVICE, mux=MUX, bus=0, chip_select=1,
                  gpio_pins=(RESET, BUSY, IRQ), switched_power=True, antenna_switch=True, tcxo=True, txen=None,
-                 rx_gain=b"\x96"):
+                 rx_gain=b"\x96", manual_cs=None):
         self.rails = rails
         self.supply = Path(supply) if supply is not None else None
         self.spi_path, self.mux = Path(spi), Path(mux) if mux is not None else None
@@ -244,6 +251,7 @@ class CapRadio:
         self.reset_pin, self.busy_pin, self.irq_pin = self.gpio_pins[:3]
         self.switched_power, self.antenna_switch, self.tcxo = switched_power, antenna_switch, tcxo
         self.txen = txen
+        self.manual_cs = manual_cs
         self.rx_gain = bytes(rx_gain)
         self.profile = None
         self.counts = dict(received=0, crc_errors=0, header_errors=0)
@@ -260,8 +268,10 @@ class CapRadio:
         gpiod, spidev, SMBus = _modules(self.antenna_switch)
         with ExitStack() as stack:
             try:
-                self._gpio = (_GpioV2 if hasattr(gpiod, "request_lines") else _GpioV1)(gpiod, stack,
-                                                                                     self.gpio_pins)
+                pins = self.gpio_pins + ((self.manual_cs,) if self.manual_cs is not None else ())
+                self._gpio = (_GpioV2 if hasattr(gpiod, "request_lines") else _GpioV1)(gpiod, stack, pins)
+                if self.manual_cs is not None:
+                    self._gpio.output(self.manual_cs, True)
             except PermissionError:
                 raise RadioError(DENIED) from None
             except OSError as exc:
@@ -271,6 +281,8 @@ class CapRadio:
                 stack.callback(spi.close)
                 spi.open(self.bus, self.chip_select)
                 spi.mode = 0
+                if self.manual_cs is not None:
+                    spi.no_cs = True
                 spi.max_speed_hz = 1_000_000
             except PermissionError:
                 raise RadioError(DENIED) from None
@@ -332,7 +344,14 @@ class CapRadio:
         data = bytes([opcode]) + args
         if read:
             data += bytes(1 + read)
-        result = self._spi.xfer2(list(data))
+        if self.manual_cs is None:
+            result = self._spi.xfer2(list(data))
+        else:
+            self._gpio.set(self.manual_cs, False)
+            try:
+                result = self._spi.xfer2(list(data))
+            finally:
+                self._gpio.set(self.manual_cs, True)
         if len(result) != len(data):
             raise RadioError(ABSENT)
         return bytes(result[-read:]) if read else b""
@@ -406,13 +425,13 @@ class CapRadio:
 
 
 class WaveshareRadio(CapRadio):
-    """Waveshare SX1262 XXXM HAT receiver on Pi SPI0 CE0 and its documented BCM GPIO lines."""
+    """Waveshare SX1262 XXXM HAT receiver on SPI0 with chip select on BCM 21."""
 
     def __init__(self, spi=WAVESHARE_SPI_DEVICE):
         super().__init__(None, None, spi, None, bus=0, chip_select=0,
                  gpio_pins=(WAVESHARE_RESET, WAVESHARE_BUSY, WAVESHARE_IRQ, WAVESHARE_TXEN),
                          switched_power=False, antenna_switch=False, tcxo=False, txen=WAVESHARE_TXEN,
-                         rx_gain=b"\x94")
+                         rx_gain=b"\x94", manual_cs=WAVESHARE_CS)
 
 
 class WaveshareHat:
