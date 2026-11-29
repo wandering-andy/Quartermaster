@@ -156,7 +156,7 @@ class FakeEpd:
     def getbuffer(self, img):
         return img.tobytes()
 
-    def display_Base(self, buffer):
+    def displayPartBaseImage(self, buffer):
         self.calls.append("full")
 
     def displayPartial(self, buffer):

@@ -100,7 +100,7 @@ class EpaperDisplay:
         buffer = self.epd.getbuffer(img)
         if self.last is None or self.partials >= self.full_every or now - self.last_full >= self.full_after:
             self.epd.init()
-            self.epd.display_Base(buffer)
+            self.epd.displayPartBaseImage(buffer)
             self.partials, self.last_full = 0, now
         else:
             self.epd.displayPartial(buffer)
