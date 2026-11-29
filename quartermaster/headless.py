@@ -32,7 +32,8 @@ def dashboard(status, hat_state):
 
     lines = [
         "Quartermaster | Raspberry Pi Zero 2 W | HEADLESS WARDRIVE",
-        "Runtime %s | State %s" % (_duration(status.get("elapsed")), str(status.get("state", "unknown")).upper()),
+        "Runtime %s | State %s" % (_duration(status.get("runtime", status.get("elapsed"))),
+                                   str(status.get("state", "unknown")).upper()),
         "",
         "CAPTURED",
         "  Wi-Fi         %6d" % status.get("wifi", 0),
@@ -62,6 +63,11 @@ def dashboard(status, hat_state):
         lines.append("  Wi-Fi: no adapter status reported")
     if status.get("ble_error"):
         lines.append("  Bluetooth: " + str(status["ble_error"]))
+
+    aircraft_status = status.get("adsb")
+    if aircraft_status:
+        lines.append("  ADS-B: %s | %s" % (str(aircraft_status.get("state", "unknown")).upper(),
+                                          aircraft_status.get("detail", "")))
 
     mesh_status = status.get("lora")
     if mesh_status:
@@ -107,6 +113,7 @@ def run(stop_event, root=DEFAULT_ROOT, cfg=None, gps_factory=GPS, drive_factory=
     stdout = stdout or sys.stdout
     terminal = stdout.isatty() if terminal is None else terminal
     last_plain = 0.0
+    started = time.monotonic()
     try:
         gps_thread.start()
         try:
@@ -122,6 +129,7 @@ def run(stop_event, root=DEFAULT_ROOT, cfg=None, gps_factory=GPS, drive_factory=
             on_started()
         while not stop_event.is_set():
             status = drive.status()
+            status["runtime"] = time.monotonic() - started
             status["upload"] = uploader.status()
             if status_sink is not None:
                 try:

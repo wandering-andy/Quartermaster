@@ -1,5 +1,6 @@
 import io
 import threading
+from types import SimpleNamespace
 
 from quartermaster import __main__ as cli, accounts, background, config, engine, faults, headless
 
@@ -128,6 +129,38 @@ def test_dashboard_shows_totals_gps_wait_state_radio_and_hat_status():
     assert "LoRa: LISTENING | 7 packets | US 915" in text
     assert "2 keys | 1 pending | automatic on" in text
     assert "/tmp/quartermaster/logs/drive.wigle.csv" in text
+
+
+def test_dashboard_shows_runtime_before_gps_fix_and_aircraft_receiver_status():
+    text = headless.dashboard({"state": "running", "runtime": 75, "elapsed": 0,
+                               "gps": {"valid": False}, "aircraft": 0,
+                               "adsb": {"state": "no_tools", "detail": "Decoder unavailable"}}, "absent")
+    assert "Runtime 00:01:15" in text
+    assert "ADS-B: NO_TOOLS | Decoder unavailable" in text
+
+
+def test_headless_runner_reports_runtime_while_waiting_for_fix(tmp_path, monkeypatch):
+    stop, snapshots = threading.Event(), []
+
+    class WaitingDrive(Wardrive):
+        def status(self):
+            return dict(super().status(), elapsed=0, waiting_for_fix=True)
+
+    class Sink:
+        def update(self, status, hat_state):
+            snapshots.append(status)
+            stop.set()
+
+        def close(self):
+            pass
+
+    ticks = iter([100.0, 165.0, 165.0, 165.0])
+    monkeypatch.setattr(headless, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    Hat.state = "absent"
+    headless.run(stop, tmp_path, cfg={"auto_upload": False}, gps_factory=GPS, drive_factory=WaitingDrive,
+                 hat_factory=Hat, uploader_factory=Uploader, status_sink=Sink(),
+                 output=lambda message: None, stdout=io.StringIO(), terminal=False)
+    assert snapshots[0]["elapsed"] == 0 and snapshots[0]["runtime"] == 65.0
 
 
 def test_default_cli_starts_headless_wardrive(monkeypatch):
