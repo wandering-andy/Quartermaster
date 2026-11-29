@@ -226,6 +226,7 @@ class Wardrive:
         self._waited_at = None
         self.skipped_no_fix = 0
         self.ble_error = ""
+        self.ble_ready = False
         self.set_ignore(self.cfg.get("ignore", ()))
         self._bands = BANDS.get(self.cfg.get("wifi_bands", "all"))
         self._stop = threading.Event()
@@ -287,6 +288,8 @@ class Wardrive:
             raise RuntimeError("No Wi-Fi adapter found and Bluetooth is off")
         radios.claim("wardrive")
         self._stop.clear()
+        self.ble_ready = False
+        self.ble_error = ""
         self._started, self._stopped = None, None
         self.waiting, self._waited_at = True, None
         plan = self._guard_on(chosen)
@@ -1019,18 +1022,21 @@ class Wardrive:
             try:
                 seen = self.ble.scan()
                 self.ble_error = ""
+                self.ble_ready = True
                 self._listening(True)
                 if waited and not self.waiting:
                     last_rssi.clear()
                 waited = self.waiting
                 self._ble_sink(seen, last_rssi)
             except ScanUnavailable as exc:
+                self.ble_ready = False
                 self.ble_error = str(exc)
                 self._listening(False)
                 self._stop.wait(5)
                 continue
             except Exception:
                 faults.note("Bluetooth scan")
+                self.ble_ready = False
                 self.ble_error = "Bluetooth scan failed. Trying again."
                 self._listening(False)
                 self._stop.wait(5)
@@ -1109,7 +1115,7 @@ class Wardrive:
                        watch=self.watch.status() if self.watch is not None else None,
                        deep=self.deep.status() if self.deep is not None else None,
                        power=self._power_status(),
-                       adapters=self.radio_status(), ble_error=self.ble_error,
+                       adapters=self.radio_status(), ble_error=self.ble_error, ble_ready=self.ble_ready,
                        error=self.error, failed=self.failed, gps=fix, privacy_fence=privacy,
                        gps_weak=bool(fix.get("valid") and limit and isinstance(hdop, (int, float)) and hdop > limit))
         return summary

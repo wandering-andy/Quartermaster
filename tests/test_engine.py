@@ -72,6 +72,29 @@ def quiet_drive(tmp_path):
     return drive
 
 
+def test_ble_ready_tracks_success_and_failure(tmp_path):
+    drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS, fleet=QuietFleet)
+    drive._ble_sink = lambda seen, last_rssi: None
+
+    class Scanner:
+        calls = 0
+
+        def scan(self):
+            self.calls += 1
+            if self.calls == 1:
+                assert not drive.ble_ready
+                return []
+            assert drive.ble_ready
+            drive._stop.set()
+            raise engine.ScanUnavailable("scan refused")
+
+    drive.ble = Scanner()
+    drive.cfg["ble_interval"] = 0
+    drive._ble_loop()
+    assert not drive.ble_ready and drive.ble_error == "scan refused"
+    assert drive.status()["ble_ready"] is False
+
+
 def test_wardrive_dedups_across_adapters_and_logs(tmp_path):
     drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS, fleet=FakeFleet,
                      clock=lambda: NOW)

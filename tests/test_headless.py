@@ -117,16 +117,20 @@ def test_headless_runner_uses_gps_and_wardrive_without_cardputer_hardware(tmp_pa
                       "Saved %s" % (tmp_path / "logs" / "sample.mesh.json.gz")]
 
 
-def test_dashboard_shows_totals_gps_wait_state_radio_and_hat_status():
+def test_dashboard_shows_counts_and_waiting_states():
     text = headless.dashboard(Wardrive(None, None, None, None, None).status(), "present")
 
-    assert "Wi-Fi             12" in text
-    assert "Bluetooth          4" in text
-    assert "Log rows           9" in text
-    assert "STALE FIX" not in text
-    assert "NO FIX | WiGLE rows wait for a fresh GPS fix" in text
-    assert "Built-in: wlan0 | 5 sweeps" in text
-    assert "LoRa: LISTENING | 7 packets | US 915" in text
+    lines = text.splitlines()
+    wifi = next(line for line in lines if "Wi-Fi" in line)
+    bluetooth = next(line for line in lines if "Bluetooth" in line)
+    assert wifi.startswith("    ✓    Wi-Fi") and wifi.strip().endswith("12")
+    assert bluetooth.startswith("    -    Bluetooth") and bluetooth.strip().endswith("4")
+    assert wifi.index("12") == bluetooth.index("4")
+    assert any(line.startswith("    ✓    Mesh nodes") and line.strip().endswith("2") for line in lines)
+    assert any(line.startswith("    -    GPS") and line.strip().endswith("-") for line in lines)
+    assert "Status Name" not in text and "Count" not in text
+    assert "GPS: No fix | WiGLE rows wait for a usable GPS fix" in text
+    assert "Log rows" not in text and "LISTENING" not in text
     assert "2 keys | 1 pending | automatic on" in text
     assert "/tmp/quartermaster/logs/drive.wigle.csv" in text
 
@@ -136,7 +140,38 @@ def test_dashboard_shows_runtime_before_gps_fix_and_aircraft_receiver_status():
                                "gps": {"valid": False}, "aircraft": 0,
                                "adsb": {"state": "no_tools", "detail": "Decoder unavailable"}}, "absent")
     assert "Runtime 00:01:15" in text
-    assert "ADS-B: NO_TOOLS | Decoder unavailable" in text
+    assert any(line.startswith("    X    Aircraft") and line.strip().endswith("0") for line in text.splitlines())
+    assert "Aircraft: Decoder unavailable" in text
+
+
+def test_dashboard_reports_radio_errors_and_gps_fix_without_coordinates():
+    text = headless.dashboard({
+        "state": "running", "wifi": 3, "ble": 2, "ble_ready": True,
+        "adapters": [{"interface": "wlan0", "sweeps": 3},
+                     {"interface": "wlan1", "error": "scan failed"}],
+        "aircraft": 1, "adsb": {"state": "running"},
+        "mesh": 0, "lora": {"state": "failed", "detail": "radio failed"},
+        "gps": {"valid": True, "latitude": 12.123456, "longitude": 23.123456,
+                "age_seconds": 0.0, "hdop": 0.9},
+    }, "found")
+    lines = text.splitlines()
+    assert any(line.startswith("    X    Wi-Fi") and line.strip().endswith("3") for line in lines)
+    assert "Wi-Fi wlan1: scan failed" in text
+    assert any(line.startswith("    ✓    Bluetooth") and line.strip().endswith("2") for line in lines)
+    assert any(line.startswith("    ✓    Aircraft") and line.strip().endswith("1") for line in lines)
+    assert any(line.startswith("    X    Mesh nodes") and line.strip().endswith("0") for line in lines)
+    assert "Mesh nodes: radio failed" in text
+    assert any(line.startswith("    ✓    GPS") and line.strip().endswith("age 0.0s | HDOP 0.9")
+               for line in lines)
+    assert "12.123456" not in text and "23.123456" not in text
+
+
+def test_dashboard_bluetooth_error_and_missing_hat_are_not_healthy():
+    text = headless.dashboard({"state": "running", "ble_error": "scan refused"}, "missing")
+    assert any(line.startswith("    X    Bluetooth") and line.strip().endswith("0") for line in text.splitlines())
+    assert "Bluetooth: scan refused" in text
+    assert any(line.startswith("    X    Mesh nodes") and line.strip().endswith("-") for line in text.splitlines())
+    assert "Mesh nodes: Parts are missing." in text
 
 
 def test_headless_runner_reports_runtime_while_waiting_for_fix(tmp_path, monkeypatch):
