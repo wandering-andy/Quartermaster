@@ -14,7 +14,7 @@ from . import adsb, deepscan, faults, hardware, lora, mesh, powerguard, radios, 
 from .config import is_mac
 from .ble import BleScanner
 from .drive_watch import DriveWatch
-from .tracker import BLE, BT, WIFI, Tracker
+from .tracker import BLE, BT, WIFI, Tracker, distance_m
 from .wifi import ScanUnavailable, WifiFleet
 
 MIN_FREE_BYTES = 32 * 1024 * 1024
@@ -429,17 +429,17 @@ class Wardrive:
 
     def _deep_frames(self, event):
         watch = self.watch
-        if watch is not None:
+        if watch is not None and not self._privacy_here():
             watch.offer_frames([event])
 
     def _deep_flood(self, burst):
         watch = self.watch
-        if watch is not None:
+        if watch is not None and not self._privacy_here():
             watch.offer_incident("deauth", burst["sender"], deauth_words(burst), burst.get("rssi"))
 
     def _deep_clash(self, clash):
         watch = self.watch
-        if watch is not None:
+        if watch is not None and not self._privacy_here():
             watch.offer_clash(clash)
 
     def _watch_on(self):
@@ -969,20 +969,32 @@ class Wardrive:
             found = dict(found, accuracy=round(accuracy + spread, 1))
         return when, found
 
+    def _privacy_blocked(self, fix):
+        fence = self.cfg.get("privacy_fence")
+        if not fence or not fix or not fix.get("valid"):
+            return False
+        return distance_m((fix["latitude"], fix["longitude"]),
+                          (fence["latitude"], fence["longitude"])) <= fence["diameter_m"] / 2
+
+    def _privacy_here(self):
+        return self._privacy_blocked(self._position()[2])
+
     def _wifi_sink(self, networks, adapter):
         _, now, fix = self._position()
+        if self._privacy_blocked(fix):
+            return
         arrived = self.node_clock()
         min_rssi = self.cfg.get("min_rssi", -100)
         for net in () if self.waiting else networks:
             try:
                 when, place = self._placed(net, now, fix)
-                if not self._before_fix(net, arrived):
+                if not self._before_fix(net, arrived) and not self._privacy_blocked(place):
                     self._wifi_seen(net, when, place, min_rssi)
             except Exception:
                 faults.note("Logging a Wi-Fi network")
         watch = self.watch
         if watch is not None:
-            watch.offer_wifi(networks)
+            watch.offer_wifi([net for net in networks if not self._privacy_blocked(self._placed(net, now, fix)[1])])
 
     def _wifi_seen(self, net, now, fix, min_rssi):
         if net["rssi"] < min_rssi or (self._bands and net["band"] not in self._bands):
@@ -1038,12 +1050,16 @@ class Wardrive:
 
     def _ble_sink(self, seen, last_rssi):
         _, now, fix = self._position()
+        if self._privacy_blocked(fix):
+            return
         arrived = self.node_clock()
         include_random = self.cfg.get("ble_random", True)
         min_rssi = self.cfg.get("min_rssi", -100)
         for item in seen:
             try:
                 when, place = self._placed(item, now, fix)
+                if self._privacy_blocked(place):
+                    continue
                 early = self._before_fix(item, arrived)
                 self._ble_seen(item, last_rssi, when, place, include_random, min_rssi, early)
             except Exception:
@@ -1075,6 +1091,10 @@ class Wardrive:
         fix = self.gps.snapshot() if self.state != "running" else self._position()[0]
         summary = self.tracker.summary()
         hdop, limit = fix.get("hdop"), self.cfg.get("gps_max_hdop") or None
+        privacy = None
+        if self.cfg.get("privacy_fence"):
+            privacy = ("inside" if self._privacy_blocked(fix) else "outside") if \
+                wigle.usable(fix, gps_epoch(fix, self.clock()), limit) else "unknown"
         paths = self.log_paths
         kept = self.tracker.kept if self.extremes and self.writer is not None else 0
         summary.update(state=self.state, rows=self.rows + self._finishing + kept, files=len(paths),
@@ -1090,7 +1110,7 @@ class Wardrive:
                        deep=self.deep.status() if self.deep is not None else None,
                        power=self._power_status(),
                        adapters=self.radio_status(), ble_error=self.ble_error,
-                       error=self.error, failed=self.failed, gps=fix,
+                       error=self.error, failed=self.failed, gps=fix, privacy_fence=privacy,
                        gps_weak=bool(fix.get("valid") and limit and isinstance(hdop, (int, float)) and hdop > limit))
         return summary
 

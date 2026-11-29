@@ -274,6 +274,40 @@ def test_every_field_of_every_row_is_right_with_a_1_hz_stream_of_rmc_and_gga_in_
         assert drive.log_path.name == "quartermaster_20261129-210001.wigle.csv"
 
 
+def test_privacy_fence_excludes_wifi_and_ble_inside_but_preserves_no_fix_behavior(tmp_path):
+    gps = FakeGPS(FIX)
+    fence = {"latitude": FIX["latitude"], "longitude": FIX["longitude"], "diameter_m": 200}
+    drive = Wardrive(dict(TRACK, privacy_fence=fence), gps, root=tmp_path, adapters=ADAPTERS, fleet=QuietFleet,
+                     clock=lambda: NOW, alerts=Alerts)
+    drive.start()
+    ble = [{"address": "C4:7C:8D:11:22:01", "name": "Buds", "rssi": -60, "address_type": 0}]
+    last = {}
+    drive._wifi_sink(networks(1), ADAPTERS[0])
+    drive._ble_sink(ble, last)
+    assert drive.status()["wifi"] == drive.status()["ble"] == 0
+    assert drive.status()["privacy_fence"] == "inside"
+    assert drive.watch.wifi == drive.watch.ble == []
+    gps.fix = dict(FIX, latitude=FIX["latitude"] + 0.01)
+    drive._wifi_sink(networks(1), ADAPTERS[0])
+    drive._ble_sink(ble, last)
+    assert drive.status()["wifi"] == drive.status()["ble"] == 1
+    assert drive.status()["privacy_fence"] == "outside"
+    gps.fix = {"valid": False}
+    drive._wifi_sink(networks(2), ADAPTERS[0])
+    assert drive.status()["wifi"] == 2 and drive.skipped_no_fix == 2
+    assert drive.status()["privacy_fence"] == "unknown"
+    drive.stop()
+
+
+def test_privacy_fence_distance_uses_diameter_and_includes_boundary(tmp_path):
+    drive = quiet_drive(tmp_path)
+    drive.cfg["privacy_fence"] = {"latitude": 0.0, "longitude": 179.999, "diameter_m": 300}
+    assert drive._privacy_blocked({"valid": True, "latitude": 0, "longitude": -179.9999})
+    assert not drive._privacy_blocked({"valid": True, "latitude": 0, "longitude": -179.995})
+    assert not drive._privacy_blocked(None)
+    drive.stop()
+
+
 def test_bluetooth_heard_while_waiting_is_logged_once_heard_again_with_the_fix(tmp_path):
     from tests.fakes import Ble
     gps = FakeGPS({"valid": False})

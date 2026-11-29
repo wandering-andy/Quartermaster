@@ -116,7 +116,7 @@ This explicitly starts wardriving immediately and at subsequent logins. `systemc
 
 `quartermaster --epaper 2in13-v4` starts the headless collector in the background and shows its counts on the e-Paper: Wi-Fi, Bluetooth, rows, aircraft, mesh, GPS fix, LoRa state and any error. It needs no buttons and is never interactive, so it starts the wardrive by itself. A screen that fails to open or later errors out is reported in `~/quartermaster/background.log` and the wardrive carries on without it.
 
-The panel uses SPI0 CE0 with DC on BCM 25, RST on BCM 17 and BUSY on BCM 24, none of which the SX1262 HAT uses, so the two stack. Install Waveshare's `waveshare_epd` Python library (from their e-Paper repository) and enable SPI. Updates are partial refreshes at most every 10 seconds and only when something changed, with a full refresh every 60 partial ones or hourly to clear ghosting. The panel is put to sleep when the collector stops. This is untested on real hardware.
+The panel uses SPI0 CE0 with DC on BCM 25, RST on BCM 17 and BUSY on BCM 24. The current Waveshare library also claims BCM 18 for power control, which conflicts with the SX1262 reset; do not test them stacked until that is resolved. Install Waveshare's `waveshare_epd` Python library (from their e-Paper repository) and enable SPI. Updates are partial refreshes at most every 10 seconds and only when something changed, with a full refresh every 60 partial ones or hourly to clear ghosting. The panel is put to sleep when the collector stops. This is untested on real hardware.
 
 ### 128x64 I2C OLED (SSD1309)
 
@@ -131,11 +131,17 @@ Besides `display=` and `autostart=`, the image reads these lines from `quarterma
 | `status_screen=epaper`, `oled` or `none` | Runs the headless collector with the 2.13" e-Paper or the 128x64 OLED instead of the LCD UI |
 | `country=US` | Sets the Wi-Fi regulatory country and the app country |
 | Any other setting, such as `lora=off`, `ble=off`, `gps_source=/dev/serial0`, `adsb=auto`, `auto_upload=on` | Checked against the same choices as `quartermaster --set`; an unknown key or value is logged by name and skipped |
+| `privacy_fence=40.0,-105.0,500` | Suppress Wi-Fi and Bluetooth observations inside a circle centered at latitude and longitude, with a diameter of 500 meters. `privacy_fence=off` disables it. |
+| `ignore=Home,Guest,AA:BB:CC:DD:EE:FF` | Replace the existing ignored-networks list with comma-separated exact names and MAC addresses. Use CSV double quotes around a name containing commas. |
 | `wifi_ssid=`, `wifi_password=`, `wifi_hidden=yes` | Writes a private NetworkManager profile named `quartermaster-wifi` (leave `wifi_password` out for an open network) |
 | `wigle_name=`, `wigle_token=` (or `wigle_encoded=`), `wdgwars_key=`, `wardrift_key=` | Saves the upload keys, as `--configure-uploads` does |
 | `scrub=yes` | After importing, blanks the passwords and keys in the file. A blank secret line is ignored on later boots, so nothing is undone |
 
 The file is plain text on the FAT boot partition, so anyone with the card can read the passwords and keys. Use `scrub=yes` for a card that leaves your hands. Values are never printed to the boot log. The settings are applied when the app next starts, as the service user; the Wi-Fi profile and country are applied by the boot step as root. On another Linux device with NetworkManager, run `sudo python3 -I packaging/image/boot_settings.py /path/to/quartermaster.txt` (for example from a systemd unit at boot) to do the same; the settings land in the `_quartermaster` account unless `/etc/quartermaster/service_user` names another.
+
+The fence is **best effort**, not a guarantee: GPS accuracy and delayed or cached scan results can place observations on the wrong side of the boundary. If the GPS fix becomes unusable, existing no-fix behavior continues and the fence cannot determine location; the dashboard shows `UNKNOWN`. Aircraft and LoRa are not fenced and may contain location data. The fence does not remove existing logs or cover separate Recon sessions. The existing ignore list is shared with Bluetooth, accepts at most 64 exact names or MAC addresses, and still counts ignored devices while excluding them from wardrive logs. An omitted or blank `ignore=` leaves the saved list unchanged.
+
+On a manual source install, `quartermaster.txt` is not automatically applied. Configure the same settings for the running user with `quartermaster --set privacy_fence '40.0,-105.0,500'` and `quartermaster --set ignore 'Home,Guest,AA:BB:CC:DD:EE:FF'`. These replace the saved fence or entire ignore list respectively; use `--set privacy_fence off` to disable the fence. Stop and restart the wardrive to apply them.
 
 ### Autostart on an LCD build without buttons
 

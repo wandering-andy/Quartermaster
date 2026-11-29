@@ -42,9 +42,9 @@ def parse(text):
         if not match:
             continue
         key, value = match.group(1).lower(), match.group(2).strip()
-        if key not in SECRETS:
+        if key not in SECRETS and key != "ignore":
             value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        if key != "ignore" and len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         found[key] = value
     return found

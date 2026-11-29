@@ -28,6 +28,22 @@ def apply(path, config=config_module, accounts=accounts_module):
     allowed = {key: choices or [] for key, _, choices, _ in config.SETTINGS}
     cfg = config.load(config.PATH)
     for key, raw in sorted((data.get("settings") or {}).items()):
+        if key == "ignore":
+            try:
+                cfg[key] = config.parse_ignore(raw)
+            except ValueError:
+                problems.append("ignore has an invalid list of names or addresses")
+                continue
+            applied.append(key)
+            continue
+        if key == "privacy_fence":
+            try:
+                cfg[key] = config.parse_privacy_fence(raw)
+            except ValueError:
+                problems.append("privacy_fence has invalid coordinates or diameter")
+                continue
+            applied.append(key)
+            continue
         choices = allowed.get(key)
         if not choices:
             problems.append("%s is not a setting that quartermaster.txt can change" % key)

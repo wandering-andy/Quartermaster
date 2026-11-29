@@ -49,6 +49,10 @@ def dashboard(status, hat_state):
         "",
         "RADIOS",
     ]
+    if status.get("privacy_fence"):
+        privacy = status["privacy_fence"]
+        lines.append("  Privacy fence: %s%s" % (privacy.upper(), " (not blocking without GPS)" if privacy == "unknown"
+                                                else ""))
     adapters = status.get("adapters") or []
     if adapters:
         for adapter in adapters:

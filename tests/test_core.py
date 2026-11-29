@@ -873,3 +873,45 @@ def test_boot_settings_win_over_saved_ones_and_bad_keys_are_named_without_their_
     assert keys["wigle_token"] == "supersecrettoken" and keys["wdgwars_key"] == "keepkeepkeep"
     assert len(problems) == 4 and not any("hunter2" in line or "maybe" in line for line in problems)
     assert bootconf.apply(tmp_path / "missing")[0] == []
+
+
+def test_boot_privacy_fence_and_existing_ignore_list_are_validated_and_persisted(tmp_path, monkeypatch):
+    import json
+    from quartermaster import bootconf
+
+    cfg_path, handed = tmp_path / "config.json", tmp_path / "settings"
+    monkeypatch.setattr(config, "PATH", cfg_path)
+    handed.write_text(json.dumps({"settings": {"privacy_fence": "40,-105,500",
+                                               "ignore": '"Network, guest",AA:BB:CC:DD:EE:FF'}}))
+    applied, problems = bootconf.apply(handed)
+    assert sorted(applied) == ["ignore", "privacy_fence"] and not problems
+    cfg = config.load(cfg_path)
+    assert cfg["privacy_fence"] == {"latitude": 40.0, "longitude": -105.0, "diameter_m": 500.0}
+    assert cfg["ignore"] == ["Network, guest", "AA:BB:CC:DD:EE:FF"]
+    handed.write_text(json.dumps({"settings": {"privacy_fence": "nan,0,500", "ignore": "network,,other"}}))
+    applied, problems = bootconf.apply(handed)
+    assert not applied and len(problems) == 2 and config.load(cfg_path)["privacy_fence"] == cfg["privacy_fence"]
+    handed.write_text(json.dumps({"settings": {"privacy_fence": "off"}}))
+    assert bootconf.apply(handed)[0] == ["privacy_fence"]
+    assert "privacy_fence" not in config.load(cfg_path)
+
+
+def test_fence_and_ignore_arguments_work_with_cli(tmp_path, monkeypatch):
+    from quartermaster import __main__ as cli
+
+    monkeypatch.setattr(config, "PATH", tmp_path / "config.json")
+    assert cli.set_config(config, [("privacy_fence", "40,-105,500"), ("ignore", '"A,B",AA:BB:CC:DD:EE:FF')]) == 0
+    saved = config.load(config.PATH)
+    assert saved["privacy_fence"]["diameter_m"] == 500
+    assert saved["ignore"] == ["A,B", "AA:BB:CC:DD:EE:FF"]
+    assert cli.set_config(config, [("privacy_fence", "91,0,500")]) == 2
+    assert config.load(config.PATH)["privacy_fence"] == saved["privacy_fence"]
+
+
+def test_invalid_saved_privacy_fence_is_not_silently_disabled(tmp_path):
+    import pytest
+
+    path = tmp_path / "config.json"
+    path.write_text('{"privacy_fence":{"latitude":100,"longitude":0,"diameter_m":20}}')
+    with pytest.raises(ValueError, match="Invalid saved privacy fence"):
+        config.load(path)

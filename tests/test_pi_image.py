@@ -1562,6 +1562,15 @@ def test_boot_settings_parse_keeps_secrets_exactly_and_ignores_comments_and_lega
     assert found == {"country": "us", "wifi_password": "pa#ss word", "wigle_token": "abc#def", "lora": "off"}
 
 
+def test_boot_settings_keep_quoted_comma_and_hash_in_ignored_network_name():
+    from quartermaster import config
+
+    pairs = boot_settings.parse('ignore="Home, #1",Guest\nprivacy_fence=40,-105,500\n')
+    assert pairs["ignore"] == '"Home, #1",Guest'
+    assert config.parse_ignore(pairs["ignore"]) == ["Home, #1", "Guest"]
+    assert boot_settings.settings_payload(pairs)["settings"]["privacy_fence"] == "40,-105,500"
+
+
 def test_boot_settings_hand_the_app_only_valid_looking_settings_and_keep_the_file_private(tmp_path):
     etc = tmp_path / "etc"
     etc.mkdir()

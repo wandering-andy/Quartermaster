@@ -37,7 +37,7 @@ def main(argv=None):
     parser.add_argument("--export", metavar="DIRECTORY", help="copy finished logs to an external directory")
     parser.add_argument("--show-config", action="store_true", help="show settings; secret values are redacted")
     parser.add_argument("--set", dest="settings", nargs=2, action="append", metavar=("KEY", "VALUE"),
-                        help="set a validated scalar setting, for example --set adsb off")
+                        help="set a validated setting, for example --set adsb off")
     parser.add_argument("--cardputer-ui", action="store_true", help="same as --display cardputer")
     parser.add_argument("--version", action="store_true", help="print the version, then exit")
     args = parser.parse_args(argv)
@@ -271,10 +271,24 @@ def show_config(config_module):
 
 
 def set_config(config_module, assignments):
-    cfg = config_module.load()
+    cfg = config_module.load(config_module.PATH)
     settings = {key: (choices or []) for key, _, choices, _ in config_module.SETTINGS}
     updates = {}
     for key, raw in assignments:
+        if key == "ignore":
+            try:
+                updates[key] = config_module.parse_ignore(raw)
+            except ValueError:
+                print("Invalid ignore list; use comma-separated names and MAC addresses", file=sys.stderr)
+                return 2
+            continue
+        if key == "privacy_fence":
+            try:
+                updates[key] = config_module.parse_privacy_fence(raw)
+            except ValueError:
+                print("Invalid privacy_fence; use latitude,longitude,diameter_m or off", file=sys.stderr)
+                return 2
+            continue
         choices = settings.get(key)
         if not choices:
             print("Unknown or non-scalar setting: %s" % key, file=sys.stderr)
