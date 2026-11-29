@@ -144,7 +144,10 @@ NODE_SETTINGS = [
     ("biscuit_name", "Name on the Biscuit", [("pager", "Pager"), ("quartermaster", "Pager QUARTERMASTER")],
      "What a Biscuit node reports as. Pager is the tested name. The other adds QUARTERMASTER after it."),
 ]
-SETTINGS = [item for _, items in SECTIONS for item in items] + NODE_SETTINGS
+SETTINGS = [item for _, items in SECTIONS for item in items] + NODE_SETTINGS + [
+    ("epaper_rotation", "e-Paper rotation", [(0, "Normal"), (180, "Flipped")],
+     "Rotate the e-Paper status screen by 180 degrees."),
+]
 DEFAULTS = {key: choices[0][0] for key, _, choices, _ in SETTINGS if choices}
 DEFAULTS.update(min_rssi=-100, rssi_step=4, relog_meters=25, relog_seconds=30, ble_interval=1.0,
                 drive_alert_volume="medium")

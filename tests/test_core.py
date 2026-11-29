@@ -915,3 +915,18 @@ def test_invalid_saved_privacy_fence_is_not_silently_disabled(tmp_path):
     path.write_text('{"privacy_fence":{"latitude":100,"longitude":0,"diameter_m":20}}')
     with pytest.raises(ValueError, match="Invalid saved privacy fence"):
         config.load(path)
+
+
+def test_epaper_rotation_can_be_set_by_cli_and_boot_config(tmp_path, monkeypatch):
+    import json
+    from quartermaster import __main__ as cli, bootconf
+
+    monkeypatch.setattr(config, "PATH", tmp_path / "config.json")
+    assert config.load(config.PATH)["epaper_rotation"] == 0
+    assert cli.set_config(config, [("epaper_rotation", "180")]) == 0
+    assert config.load(config.PATH)["epaper_rotation"] == 180
+    assert cli.set_config(config, [("epaper_rotation", "90")]) == 2
+    handed = tmp_path / "settings"
+    handed.write_text(json.dumps({"settings": {"epaper_rotation": "0"}}))
+    assert bootconf.apply(handed) == (["epaper_rotation"], [])
+    assert config.load(config.PATH)["epaper_rotation"] == 0

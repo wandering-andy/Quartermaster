@@ -37,7 +37,8 @@ def render(status, hat_state=""):
     state = str(status.get("state", "unknown")).upper()
     draw.rectangle((0, 0, SIZE[0], 15), fill=0)
     draw.text((3, 1), "QUARTERMASTER", font=small, fill=1)
-    draw.text((SIZE[0] - 3, 1), "%s %s" % (state, _clock(status.get("elapsed"))), font=small, fill=1, anchor="ra")
+    draw.text((SIZE[0] - 3, 1), "%s %s" % (state, _clock(status.get("runtime", status.get("elapsed")))),
+              font=small, fill=1, anchor="ra")
 
     def count(x, y, label, value):
         draw.text((x, y), label, font=small, fill=0)
@@ -78,15 +79,20 @@ class EpaperDisplay:
 
     def __init__(self, driver=None, interval=10.0, full_every=60, full_after=3600.0, clock=time.monotonic):
         self.interval, self.full_every, self.full_after, self.clock = interval, full_every, full_after, clock
+        self.io = None
         try:
             if driver is None:
-                from waveshare_epd import epd2in13_V4
+                from . import epaper_spi
 
-                driver = epd2in13_V4.EPD()
+                self.io = epaper_spi.DisplayIO()
+                driver = epaper_spi.load_driver(self.io)
             self.epd = driver
-            self.epd.init()
+            if self.epd.init() not in (None, 0):
+                raise OSError("display initialization failed")
             self.epd.Clear(0xFF)
         except Exception as exc:
+            if self.io is not None:
+                self.io.close()
             raise OSError("Cannot open the 2.13inch e-Paper HAT: %s" % exc) from exc
         self.last = self.last_bytes = None
         self.partials = 0
@@ -113,16 +119,23 @@ class EpaperDisplay:
             self.epd.sleep()
         except Exception:
             pass
+        finally:
+            if self.io is not None:
+                self.io.close()
 
 
 class EpaperStatus:
     """Sink for headless.run: draws each status snapshot on the panel."""
 
-    def __init__(self, display):
+    def __init__(self, display, rotation=0):
         self.display = display
+        self.rotation = rotation
 
     def update(self, status, hat_state=""):
-        return self.display.show(render(status, hat_state))
+        frame = render(status, hat_state)
+        if self.rotation == 180:
+            frame = frame.transpose(Image.Transpose.ROTATE_180)
+        return self.display.show(frame)
 
     def close(self):
         self.display.close()

@@ -20,7 +20,7 @@ import struct
 import threading
 import time
 
-from . import power
+from . import power, spibus
 
 SPI_DEVICE = Path("/dev/spidev0.1")
 MUX = Path("/sys/class/leds/ext_usb_gpio_fun/brightness")
@@ -279,11 +279,12 @@ class CapRadio:
             try:
                 spi = spidev.SpiDev()
                 stack.callback(spi.close)
-                spi.open(self.bus, self.chip_select)
-                spi.mode = 0
-                if self.manual_cs is not None:
-                    spi.no_cs = True
-                spi.max_speed_hz = 1_000_000
+                with spibus.SPI0_LOCK:
+                    spi.open(self.bus, self.chip_select)
+                    spi.mode = 0
+                    if self.manual_cs is not None:
+                        spi.no_cs = True
+                    spi.max_speed_hz = 1_000_000
             except PermissionError:
                 raise RadioError(DENIED) from None
             except OSError:
@@ -347,11 +348,12 @@ class CapRadio:
         if self.manual_cs is None:
             result = self._spi.xfer2(list(data))
         else:
-            self._gpio.set(self.manual_cs, False)
-            try:
-                result = self._spi.xfer2(list(data))
-            finally:
-                self._gpio.set(self.manual_cs, True)
+            with spibus.SPI0_LOCK:
+                self._gpio.set(self.manual_cs, False)
+                try:
+                    result = self._spi.xfer2(list(data))
+                finally:
+                    self._gpio.set(self.manual_cs, True)
         if len(result) != len(data):
             raise RadioError(ABSENT)
         return bytes(result[-read:]) if read else b""
@@ -427,8 +429,8 @@ class CapRadio:
 class WaveshareRadio(CapRadio):
     """Waveshare SX1262 XXXM HAT receiver on SPI0 with chip select on BCM 21."""
 
-    def __init__(self, spi=WAVESHARE_SPI_DEVICE):
-        super().__init__(None, None, spi, None, bus=0, chip_select=0,
+    def __init__(self, spi=WAVESHARE_SPI_DEVICE, chip_select=0):
+        super().__init__(None, None, spi, None, bus=0, chip_select=chip_select,
                  gpio_pins=(WAVESHARE_RESET, WAVESHARE_BUSY, WAVESHARE_IRQ, WAVESHARE_TXEN),
                          switched_power=False, antenna_switch=False, tcxo=False, txen=WAVESHARE_TXEN,
                          rx_gain=b"\x94", manual_cs=WAVESHARE_CS)

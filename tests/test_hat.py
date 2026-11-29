@@ -195,6 +195,92 @@ def test_epaper_frame_is_the_panel_size_and_shows_the_counts():
     assert blank.tobytes() != busy.tobytes()
 
 
+def test_epaper_rotation_flips_the_rendered_status():
+    from PIL import Image
+    from quartermaster.ui import epaper
+
+    frames = []
+    display = type("Display", (), {"show": lambda self, frame: frames.append(frame)})()
+    status = {"state": "running", "wifi": 12, "runtime": 120}
+    epaper.EpaperStatus(display).update(status)
+    epaper.EpaperStatus(display, rotation=180).update(status)
+    assert frames[1].tobytes() == frames[0].transpose(Image.Transpose.ROTATE_180).tobytes()
+
+
+def test_epaper_uses_actual_runtime_when_waiting_for_gps():
+    from quartermaster.ui import epaper
+
+    waiting = {"state": "running", "elapsed": 0, "runtime": 120}
+    assert epaper.render(waiting).tobytes() == epaper.render({"state": "running", "elapsed": 120}).tobytes()
+    assert epaper.render(waiting).tobytes() != epaper.render({"state": "running", "elapsed": 0}).tobytes()
+
+
+def test_epaper_vendor_driver_uses_shared_backend_without_gpio18(tmp_path, monkeypatch):
+    from quartermaster.ui import epaper, epaper_spi
+
+    calls = []
+
+    class Pin:
+        def __init__(self, number, **kwargs):
+            self.number = number
+            calls.append(("pin", number))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            calls.append(("release", self.number))
+
+        def on(self):
+            calls.append(("on", self.number))
+
+        def off(self):
+            calls.append(("off", self.number))
+
+        value = 0
+
+    class Spi:
+        def open(self, bus, device):
+            calls.append(("open", bus, device))
+
+        def writebytes(self, data):
+            calls.append(("bytes", data))
+
+        def writebytes2(self, data):
+            calls.append(("bytes2", data))
+
+        def close(self):
+            calls.append(("close",))
+
+    monkeypatch.setitem(sys.modules, "gpiozero", SimpleNamespace(LED=Pin, Button=Pin))
+    monkeypatch.setitem(sys.modules, "spidev", SimpleNamespace(SpiDev=Spi))
+    driver = tmp_path / "epd2in13_V4.py"
+    driver.write_text('''from . import epdconfig
+class EPD:
+    def init(self):
+        epdconfig.module_init()
+        epdconfig.digital_write(epdconfig.RST_PIN, 1)
+        return 0
+    def Clear(self, color):
+        epdconfig.spi_writebyte([color])
+    def getbuffer(self, img):
+        return img.tobytes()
+    def displayPartBaseImage(self, buf):
+        epdconfig.spi_writebyte2(buf)
+    def sleep(self):
+        epdconfig.module_exit()
+''')
+    monkeypatch.setattr(epaper_spi.importlib.util, "find_spec", lambda name: SimpleNamespace(origin=str(driver)))
+    panel = epaper.EpaperDisplay()
+    panel.show(epaper.render({"state": "running"}))
+    assert [call for call in calls if call[0] == "pin"] == [("pin", 17), ("pin", 25), ("pin", 24)]
+    assert [call for call in calls if call[0] == "open"] == [("open", 0, 0)]
+    assert panel.io.spi.no_cs is False
+    assert any(call[0] == "bytes2" for call in calls)
+    panel.close()
+    assert ("close",) in calls and len([call for call in calls if call[0] == "release"]) == 3
+
+
 class FakeOled:
     def __init__(self):
         self.calls = []

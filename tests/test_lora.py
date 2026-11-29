@@ -12,6 +12,7 @@ from pathlib import Path
 import random
 import struct
 import sys
+import threading
 import time
 import types
 import uuid
@@ -275,6 +276,41 @@ def test_waveshare_deasserts_chip_select_if_spi_transfer_fails():
     with pytest.raises(OSError, match="SPI transfer failed"):
         radio._command(0x11, read=1)
     assert events == [(21, False), (21, True)]
+
+
+def test_display_cannot_transfer_while_lora_chip_select_is_asserted():
+    from quartermaster.ui.epaper_spi import DisplayIO
+
+    selected, release, sent, display_started = (threading.Event() for _ in range(4))
+    radio = lora.WaveshareRadio()
+    radio._gpio = types.SimpleNamespace(active=lambda pin: False, set=lambda pin, value: None)
+
+    def transfer(data):
+        selected.set()
+        assert release.wait(2)
+        return [0] * len(data)
+
+    radio._spi = types.SimpleNamespace(xfer2=transfer)
+    display = object.__new__(DisplayIO)
+    display.spi = types.SimpleNamespace(writebytes=lambda data: sent.set())
+    radio_thread = threading.Thread(target=radio._command, args=(0x11,), daemon=True)
+
+    def write_display():
+        display_started.set()
+        display.spi_writebyte([1])
+
+    display_thread = threading.Thread(target=write_display, daemon=True)
+    radio_thread.start()
+    assert selected.wait(2)
+    display_thread.start()
+    try:
+        assert display_started.wait(2)
+        assert not sent.wait(0.1)
+    finally:
+        release.set()
+        radio_thread.join(2)
+        display_thread.join(2)
+    assert sent.is_set() and not radio_thread.is_alive() and not display_thread.is_alive()
 
 
 def test_a_supply_the_gps_switched_on_stays_on_while_the_radio_uses_it(monkeypatch, tmp_path):

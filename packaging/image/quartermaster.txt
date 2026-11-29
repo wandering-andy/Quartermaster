@@ -8,6 +8,7 @@
 #
 # More lines (one per line, key=value, the file wins at every boot; leave a line out to keep the device's own value):
 #   status_screen=epaper     2.13 inch e-Paper HAT, or oled for a 128x64 I2C OLED, or none (no buttons, no LCD)
+#   epaper_rotation=180      rotate the e-Paper status display; use 0 for normal orientation
 #   country=US               Wi-Fi and LoRa country, also lora=, gps_source=, adsb=, ble=, auto_upload= ...
 #   privacy_fence=40.0,-105.0,500  latitude,longitude,diameter in meters; off disables (best effort)
 #   ignore=Home,Guest,AA:BB:CC:DD:EE:FF  replace existing ignored names and MACs

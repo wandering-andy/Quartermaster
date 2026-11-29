@@ -379,3 +379,18 @@ def test_status_sink_gets_each_snapshot_and_a_failing_screen_does_not_stop_the_w
                             stdout=io.StringIO(), terminal=False) == 0
         assert len(sink.calls) == 1 and sink.closed
         assert ("Status display stopped: busy timeout" in output) is fail
+
+
+def test_epaper_status_uses_saved_rotation(tmp_path, monkeypatch):
+    from quartermaster import lora
+    from quartermaster.ui import epaper
+
+    monkeypatch.setattr(config, "PATH", tmp_path / "config.json")
+    config.save(dict(config.load(config.PATH), epaper_rotation=180), config.PATH)
+    monkeypatch.setattr(epaper, "EpaperDisplay", lambda: object())
+    options = cli.status_options(SimpleNamespace(epaper="2in13-v4", oled=None))
+    assert options["status_sink"].rotation == 180
+    hat = options["hat_factory"]()
+    radio = hat.radio()
+    assert str(hat.spi) == str(radio.spi_path) == "/dev/spidev0.1"
+    assert radio.chip_select == 1 and radio.manual_cs == lora.WAVESHARE_CS

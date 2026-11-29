@@ -249,9 +249,13 @@ def status_options(args):
     """Keyword arguments for headless.run; empty without a status screen."""
     try:
         if args.epaper:
+            from . import config, lora
             from .ui.epaper import EpaperDisplay, EpaperStatus
 
-            return {"status_sink": EpaperStatus(EpaperDisplay())}
+            rotation = config.load(config.PATH)["epaper_rotation"]
+            sink = EpaperStatus(EpaperDisplay(), rotation=rotation)
+            radio = partial(lora.WaveshareRadio, chip_select=1)
+            return {"status_sink": sink, "hat_factory": partial(lora.WaveshareHat, spi="/dev/spidev0.1", radio=radio)}
         if args.oled:
             from .ui.oled import OledDisplay, OledStatus
 
