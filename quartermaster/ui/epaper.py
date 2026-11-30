@@ -8,6 +8,8 @@ import time
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .. import power
+
 SIZE = (250, 122)  # landscape; the driver turns it onto the 122x250 glass
 FONTS = ("DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf", "LiberationMono-Regular.ttf")
 
@@ -55,7 +57,7 @@ def _rows(status, hat_state):
             (gps_mark, "GPS", " ".join(details) or "-")]
 
 
-def render(status, hat_state=""):
+def render(status, hat_state="", battery=None):
     """Draw one status frame as a 1-bit image."""
     img = Image.new("1", SIZE, 1)
     draw = ImageDraw.Draw(img)
@@ -78,7 +80,12 @@ def render(status, hat_state=""):
         draw.text((187, y + 1), value, font=font, fill=0, anchor="ma")
     problem = status.get("failed") or status.get("error") or status.get("ble_error") or status.get("ble_warning")
     footer = "! " + str(problem) if problem else "Runtime " + _clock(status.get("runtime", status.get("elapsed")))
-    while footer and draw.textlength(footer, font=small) > SIZE[0] - 8:
+    level = "BAT %d%%" % battery["percent"] if battery is not None else "BAT --"
+    if battery is not None and battery["charging"]:
+        level += "+"
+    draw.text((SIZE[0] - 4, 109), level, font=small, fill=0, anchor="ra")
+    room = SIZE[0] - 12 - draw.textlength(level, font=small)
+    while footer and draw.textlength(footer, font=small) > room:
         footer = footer[:-1]
     draw.text((4, 109), footer, font=small, fill=0)
     return img
@@ -142,7 +149,7 @@ class EpaperStatus:
         self.rotation = rotation
 
     def update(self, status, hat_state=""):
-        frame = render(status, hat_state)
+        frame = render(status, hat_state, power.battery())
         if self.rotation == 180:
             frame = frame.transpose(Image.Transpose.ROTATE_180)
         return self.display.show(frame)
