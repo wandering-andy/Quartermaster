@@ -488,7 +488,7 @@ def guarded(tmp_path, clock, fleet=Recorder, **cfg):
         (tmp_path / name).mkdir(exist_ok=True)
     guard = functools.partial(PowerGuard, sys_usb=usb, sys_net=tmp_path / "net", hwmon=tmp_path / "hwmon",
                               supplies=tmp_path / "supplies", kmsg=tmp_path / "no-kmsg", clock=clock)
-    settings = dict({"ble": False, "log_rows": "track", "adsb": False}, **cfg)
+    settings = dict({"ble": False, "log_rows": "track", "adsb": False, "wifi_adapters": "all"}, **cfg)
     return Wardrive(settings, FakeGPS(FIX), root=tmp_path / "drive", adapters=FLEET, fleet=fleet,
                     clock=lambda: NOW, guard=guard)
 

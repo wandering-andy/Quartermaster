@@ -72,6 +72,71 @@ def quiet_drive(tmp_path):
     return drive
 
 
+def test_prefer_external_wifi_falls_back_on_failure_and_recovers(tmp_path):
+    class FollowingFleet:
+        def __init__(self):
+            self.reports = []
+            self.chosen = []
+
+        def status(self):
+            return self.reports
+
+        def refresh(self, adapters):
+            self.chosen = [a["interface"] for a in adapters]
+
+    drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS)
+    drive.fleet = FollowingFleet()
+    drive._follow_adapters()
+    assert drive.fleet.chosen == ["wlan1"]
+    drive.fleet.reports = [{"interface": "wlan1", "error": "scan failed"}]
+    drive._follow_adapters()
+    assert drive.fleet.chosen == ["wlan1", "wlan0"]
+    drive.fleet.reports = [{"interface": "wlan1", "error": ""}]
+    drive._follow_adapters()
+    assert drive.fleet.chosen == ["wlan1"]
+    drive.adapters = [ADAPTERS[1]]
+    drive._follow_adapters()
+    assert drive.fleet.chosen == ["wlan0"]
+    drive.adapters = ADAPTERS
+    drive._follow_adapters()
+    assert drive.fleet.chosen == ["wlan1"]
+
+
+def test_explicit_wifi_modes_and_parked_external_are_preserved(tmp_path):
+    drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS)
+    drive.guard = type("Guard", (), {"parked": {"wlan1"}})()
+    assert [a["interface"] for a in drive._unparked(drive._chosen_adapters())] == ["wlan0"]
+    for mode, expected in (("all", ["wlan1", "wlan0"]), ("external", ["wlan1"]), ("internal", ["wlan0"])):
+        drive.cfg["wifi_adapters"] = mode
+        assert [a["interface"] for a in drive._chosen_adapters()] == expected
+
+
+def test_wifi_preference_handles_multiple_external_scanners_and_deep_scan(tmp_path):
+    extra = dict(ADAPTERS[0], interface="wlan2")
+    drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS + [extra])
+    reports = [{"interface": "wlan1", "error": "failed"}, {"interface": "wlan2", "error": ""}]
+    drive.fleet = type("Fleet", (), {"status": lambda self: reports})()
+    assert [a["interface"] for a in drive._chosen_adapters()] == ["wlan1", "wlan2"]
+    reports[1]["error"] = "failed"
+    assert [a["interface"] for a in drive._chosen_adapters()] == ["wlan1", "wlan0", "wlan2"]
+    reports.pop()
+    drive.deep = type("Deep", (), {"managed": lambda self, adapters: [a for a in adapters
+                                                                      if a["interface"] != "wlan2"]})()
+    assert [a["interface"] for a in drive._chosen_adapters()] == ["wlan1", "wlan0", "wlan2"]
+    reports[0]["error"] = ""
+    assert [a["interface"] for a in drive._chosen_adapters()] == ["wlan1", "wlan2"]
+
+
+def test_default_wifi_mode_does_not_override_saved_all(tmp_path):
+    from quartermaster import config
+    path = tmp_path / "config.json"
+    assert config.load(path)["wifi_adapters"] == "prefer_external"
+    cfg = config.load(path)
+    cfg["wifi_adapters"] = "all"
+    config.save(cfg, path)
+    assert config.load(path)["wifi_adapters"] == "all"
+
+
 def test_ble_ready_tracks_success_and_failure(tmp_path):
     drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS, fleet=QuietFleet)
     drive._ble_sink = lambda seen, last_rssi: None

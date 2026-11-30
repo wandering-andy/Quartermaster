@@ -356,7 +356,7 @@ def test_a_network_heard_by_an_adapter_and_by_nodes_is_one_device_with_at_most_t
                          "ttyACM1": ("303a:1001", "", FakeNode(TWO)), "ttyACM2": ("303a:1001", "", FakeNode(THREE))},
               node_cfg(ONE, TWO, THREE))
     rig.manager.scan()
-    wardrive = drive(rig, tmp_path, fleet=Sweeps)
+    wardrive = drive(rig, tmp_path, cfg={"wifi_adapters": "all"}, fleet=Sweeps)
     wardrive.start()
     rig.settle()
     adapter = parse_iw_scan(SCAN)[0]

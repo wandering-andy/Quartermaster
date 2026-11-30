@@ -7,7 +7,7 @@
 - The chip inside the adapter matters, not the brand. Look up the chip of a model before you buy it.
 - Ordinary scanning uses any wireless interface Linux brings up. Support depends on the installed kernel module, its USB ID table, and the adapter firmware.
 - Small "nano" adapters are the safest choice for power. Big adapters with several antennas may need a [powered USB hub](power.md).
-- Plug adapters in or out at any time, even during a wardrive. They join or leave within seconds.
+- Plug adapters in or out at any time, even during a wardrive. They join or leave within seconds. The default Prefer USB setting uses built-in Wi-Fi only if no USB adapter is available or all USB scanners report errors. USB scanners keep retrying and take over again on recovery. A successful empty scan is not treated as an error. Choose All to scan with every adapter.
 
 ## Which chips work
 

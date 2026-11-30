@@ -20,63 +20,70 @@ def _duration(seconds):
 
 def dashboard(status, hat_state):
     gps = status.get("gps") or {}
-    adapters = status.get("adapters") or []
-    aircraft = status.get("adsb") or {}
-    mesh = status.get("lora") or {}
-    running = status.get("state") == "running"
-    wifi_errors = [adapter for adapter in adapters if adapter.get("error")]
-    wifi_state = "X" if wifi_errors else (
-        "✓" if running and any(adapter.get("sweeps", 0) > 0 for adapter in adapters) else "-")
-    ble_state = "X" if status.get("ble_error") else ("✓" if running and status.get("ble_ready") else "-")
-    aircraft_state = aircraft.get("state")
-    aircraft_mark = ("✓" if running and aircraft_state in ("running", "system") else
-                     "X" if aircraft_state in ("no_tools", "busy", "failed", "denied", "driver") else "-")
-    mesh_state = mesh.get("state") or hat_state
-    mesh_mark = ("✓" if running and mesh_state == "listening" else
-                 "X" if mesh_state in ("failed", "no_band", "missing", "denied", "busy") else "-")
-    gps_mark = "✓" if gps.get("valid") and not status.get("gps_weak") else "-"
-    gps_details = []
-    if gps.get("age_seconds") is not None:
-        gps_details.append("age %.1fs" % gps["age_seconds"])
-    if gps.get("hdop") is not None:
-        gps_details.append("HDOP %.1f" % gps["hdop"])
-
-    def row(mark, name, value):
-        return ("  {:^6} {:<12} {:^22}".format(mark, name, str(value))).rstrip()
+    if gps.get("valid"):
+        fix = "FIX %.6f, %.6f" % (gps["latitude"], gps["longitude"])
+        fix += " | %s | age %.1fs" % (gps.get("source", "GPS"), gps.get("age_seconds") or 0)
+        if gps.get("hdop") is not None:
+            fix += " | HDOP %.1f" % gps["hdop"]
+        if status.get("gps_weak"):
+            fix += " | Weak fix; WiGLE rows wait for a usable GPS fix"
+    else:
+        fix = "NO FIX | WiGLE rows wait for a fresh GPS fix"
+        if gps.get("status") == "stale":
+            fix = "STALE FIX | WiGLE rows wait for a fresh GPS fix"
 
     lines = [
         "Quartermaster | Raspberry Pi Zero 2 W | HEADLESS WARDRIVE",
         "Runtime %s | State %s" % (_duration(status.get("runtime", status.get("elapsed"))),
                                    str(status.get("state", "unknown")).upper()),
         "",
-        row(wifi_state, "Wi-Fi", status.get("wifi", 0)),
-        row(ble_state, "Bluetooth", status.get("ble", 0)),
-        row(aircraft_mark, "Aircraft", status.get("aircraft") if status.get("aircraft") is not None else "-"),
-        row(mesh_mark, "Mesh nodes", status.get("mesh") if status.get("mesh") is not None else "-"),
-        row(gps_mark, "GPS", " | ".join(gps_details) or "-"),
+        "CAPTURED",
+        "  Wi-Fi         %6d" % status.get("wifi", 0),
+        "  Bluetooth     %6d" % status.get("ble", 0),
+        "  Aircraft      %6s" % (status.get("aircraft") if status.get("aircraft") is not None else "off"),
+        "  Mesh nodes    %6s" % (status.get("mesh") if status.get("mesh") is not None else "waiting"),
+        "  Log rows      %6d" % status.get("rows", 0),
+        "  Sightings     %6d" % status.get("sightings", 0),
+        "  Skipped (GPS) %6d" % status.get("skipped_no_fix", 0),
         "",
-        "Sightings %d | Skipped (GPS) %d" % (status.get("sightings", 0), status.get("skipped_no_fix", 0)),
+        "GPS",
+        "  " + fix,
+        "",
+        "RADIOS",
     ]
-    notices = []
-    if not gps.get("valid") or status.get("gps_weak"):
-        notices.append("GPS: %s | WiGLE rows wait for a usable GPS fix" %
-                       ("Weak fix" if status.get("gps_weak") else
-                        "Stale fix" if gps.get("status") == "stale" else "No fix"))
-    for adapter in wifi_errors:
-        notices.append("Wi-Fi %s: %s" % (adapter.get("interface", "radio"), adapter["error"]))
-    if status.get("ble_error"):
-        notices.append("Bluetooth: " + str(status["ble_error"]))
-    if aircraft_mark == "X":
-        notices.append("Aircraft: " + str(aircraft.get("detail") or aircraft_state))
-    if mesh_mark == "X":
-        notices.append("Mesh nodes: " + str(mesh.get("detail") or mesh.get("reason") or
-                                           lora.WORDS.get(mesh_state, mesh_state)))
     if status.get("privacy_fence"):
         privacy = status["privacy_fence"]
-        notices.append("Privacy fence: %s%s" % (privacy.upper(), " (not blocking without GPS)" if privacy == "unknown"
+        lines.append("  Privacy fence: %s%s" % (privacy.upper(), " (not blocking without GPS)" if privacy == "unknown"
                                                 else ""))
-    if notices:
-        lines.extend(("", *["  " + notice for notice in notices]))
+    adapters = status.get("adapters") or []
+    if adapters:
+        for adapter in adapters:
+            label = adapter.get("label") or adapter.get("interface", "Wi-Fi")
+            detail = "%s | %s sweeps" % (adapter.get("interface", "radio"), adapter.get("sweeps", 0))
+            if adapter.get("method"):
+                detail += " | " + str(adapter["method"])
+            if adapter.get("error"):
+                detail += " | " + str(adapter["error"])
+            lines.append("  %s: %s" % (label, detail))
+    else:
+        lines.append("  Wi-Fi: no adapter status reported")
+    if status.get("ble_error"):
+        lines.append("  Bluetooth: " + str(status["ble_error"]))
+    if status.get("ble_adapter") and status.get("ble_ready"):
+        lines.append("  Bluetooth: " + str(status["ble_adapter"]).rsplit("/", 1)[-1])
+    if status.get("ble_warning"):
+        lines.append("  Bluetooth fallback: " + str(status["ble_warning"]))
+    aircraft = status.get("adsb")
+    if aircraft:
+        lines.append("  ADS-B: %s | %s" % (str(aircraft.get("state", "unknown")).upper(),
+                                          aircraft.get("detail", "")))
+    mesh = status.get("lora")
+    if mesh:
+        lines.append("  LoRa: %s | %s packets | %s" % (
+            str(mesh.get("state", "unknown")).upper(), mesh.get("packets", 0),
+            mesh.get("detail") or mesh.get("reason") or ""))
+    else:
+        lines.append("  LoRa HAT: %s" % hat_state)
 
     if status.get("failed"):
         lines.extend(("", "ERROR", "  " + str(status["failed"])))

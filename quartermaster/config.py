@@ -24,8 +24,9 @@ COUNTRIES = [("US", "United States"), ("CA", "Canada"), ("GB", "United Kingdom")
 # (section, [(key, label, choices, help)]). choices is None for a setting that opens its own screen.
 SECTIONS = [
     ("SCANNING", [
-        ("wifi_adapters", "Wi-Fi adapters", [("all", "All"), ("external", "USB only"), ("internal", "Built-in only")],
-         "Which radios scan. All uses every adapter at once."),
+        ("wifi_adapters", "Wi-Fi adapters", [("all", "All"), ("external", "USB only"), ("internal", "Built-in only"),
+                                             ("prefer_external", "Prefer USB")],
+         "Prefer USB falls back to built-in on scan errors. All uses every adapter at once."),
         ("wifi_bands", "Wi-Fi bands kept", [("all", "All"), ("2.4", "2.4 GHz"), ("5", "5 GHz"), ("6", "6 GHz"),
                                             ("5+6", "5 + 6 GHz")], "Networks on other bands are left out."),
         ("wifi_pause", "Pause between sweeps", [(0.0, "None"), (1.0, "1 s"), (3.0, "3 s"), (10.0, "10 s")],
@@ -149,7 +150,7 @@ SETTINGS = [item for _, items in SECTIONS for item in items] + NODE_SETTINGS + [
      "Rotate the e-Paper status screen by 180 degrees."),
 ]
 DEFAULTS = {key: choices[0][0] for key, _, choices, _ in SETTINGS if choices}
-DEFAULTS.update(min_rssi=-100, rssi_step=4, relog_meters=25, relog_seconds=30, ble_interval=1.0,
+DEFAULTS.update(wifi_adapters="prefer_external", min_rssi=-100, rssi_step=4, relog_meters=25, relog_seconds=30, ble_interval=1.0,
                 drive_alert_volume="medium")
 LISTS = ("ignore", "recon_categories", "nodes", "drive_alert_types", "drive_alert_mute", "drive_watch",
          "drive_alert_skip")

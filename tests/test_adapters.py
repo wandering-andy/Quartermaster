@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import sys
 import types
+import pytest
 try:
     import tomllib
 except ImportError:
@@ -325,6 +326,130 @@ def test_ble_probe_reports_missing_dbus_and_visible_adapter(monkeypatch):
                                  exceptions=types.SimpleNamespace(DBusException=Exception))
     monkeypatch.setitem(sys.modules, "dbus", dbus)
     assert ble.probe() == "adapter /org/bluez/hci0"
+
+
+def test_ble_prefers_usb_falls_back_and_returns_after_usb_recovers(monkeypatch):
+    class DBusError(Exception):
+        def get_dbus_name(self):
+            return "org.bluez.Error.Failed"
+
+    class Adapter:
+        def __init__(self, path):
+            self.path, self.failed, self.starts, self.stops = path, False, 0, 0
+
+        def Get(self, interface, name):
+            return True
+
+        def SetDiscoveryFilter(self, options):
+            pass
+
+        def StartDiscovery(self):
+            self.starts += 1
+            if self.failed:
+                raise DBusError("broken")
+
+        def StopDiscovery(self):
+            self.stops += 1
+
+    internal, usb = "/org/bluez/hci0", "/org/bluez/hci1"
+    adapters = {internal: Adapter(internal), usb: Adapter(usb)}
+    objects = {path: {"org.bluez.Adapter1": {}} for path in adapters}
+    objects[internal + "/dev_1"] = {"org.bluez.Device1": {"Address": "AA", "RSSI": -40}}
+    objects[usb + "/dev_2"] = {"org.bluez.Device1": {"Address": "BB", "RSSI": -50}}
+    manager = types.SimpleNamespace(GetManagedObjects=lambda: objects)
+    bus = types.SimpleNamespace(get_object=lambda service, path: manager if path == "/" else adapters[path])
+    dbus = types.SimpleNamespace(SystemBus=lambda: bus, Interface=lambda obj, interface: obj,
+                                 Boolean=bool, String=str,
+                                 exceptions=types.SimpleNamespace(DBusException=DBusError))
+    monkeypatch.setitem(sys.modules, "dbus", dbus)
+    monkeypatch.setattr(hardware, "bluetooth_adapters",
+                        lambda: [{"name": "hci0", "external": False}, {"name": "hci1", "external": True}])
+    now = [100.0]
+    monkeypatch.setattr(ble.time, "monotonic", lambda: now[0])
+
+    scanner = ble.BleScanner()
+    assert [item["address"] for item in scanner.scan()] == ["BB"]
+    assert scanner.adapter_path == usb
+    del objects[usb]
+    assert [item["address"] for item in scanner.scan()] == ["AA"]
+    assert scanner.adapter_path == internal
+
+    objects[usb] = {"org.bluez.Adapter1": {}}
+    adapters[usb].failed = True
+    assert [item["address"] for item in scanner.scan()] == ["AA"]
+    assert "hci1" in scanner.warning and "refused" in scanner.warning
+    attempts = adapters[usb].starts
+    scanner.scan()
+    assert adapters[usb].starts == attempts
+    adapters[usb].failed = False
+    now[0] += ble.RETRY_SECONDS
+    assert [item["address"] for item in scanner.scan()] == ["BB"]
+    assert scanner.adapter_path == usb and not scanner.warning
+    assert adapters[internal].stops == 1
+    objects[usb]["org.bluez.Adapter1"] = {"Powered": True, "Discovering": False}
+    adapters[usb].failed = True
+    assert [item["address"] for item in scanner.scan()] == ["AA"]
+    assert scanner.adapter_path == internal and "hci1" in scanner.warning
+    objects[usb]["org.bluez.Adapter1"]["Discovering"] = True
+    adapters[usb].failed = False
+    now[0] += ble.RETRY_SECONDS
+    assert [item["address"] for item in scanner.scan()] == ["BB"]
+
+
+def test_ble_inprogress_from_filter_is_not_mistaken_for_started_discovery():
+    class DBusError(Exception):
+        def get_dbus_name(self):
+            return "org.bluez.Error.InProgress"
+
+    class Adapter:
+        def Get(self, interface, name):
+            return True
+
+        def SetDiscoveryFilter(self, options):
+            raise DBusError()
+
+    scanner = ble.BleScanner()
+    scanner.dbus = types.SimpleNamespace(Interface=lambda obj, interface: obj, Boolean=bool, String=str,
+                                         exceptions=types.SimpleNamespace(DBusException=DBusError))
+    bus = types.SimpleNamespace(get_object=lambda *args: Adapter())
+    with pytest.raises(ble.ScanUnavailable):
+        scanner._start_adapter(bus, "/org/bluez/hci0")
+
+
+def test_ble_starts_with_builtin_when_usb_is_blocked_and_reports_error(monkeypatch):
+    class DBusError(Exception):
+        def get_dbus_name(self):
+            return "org.bluez.Error.Blocked"
+
+    class Adapter:
+        def __init__(self, blocked):
+            self.blocked = blocked
+
+        def Get(self, interface, name):
+            if self.blocked:
+                raise DBusError("rfkill")
+            return True
+
+        def SetDiscoveryFilter(self, options):
+            pass
+
+        def StartDiscovery(self):
+            pass
+
+        def StopDiscovery(self):
+            pass
+
+    paths = {"/org/bluez/hci0": Adapter(False), "/org/bluez/hci1": Adapter(True)}
+    manager = types.SimpleNamespace(GetManagedObjects=lambda: {p: {"org.bluez.Adapter1": {}} for p in paths})
+    bus = types.SimpleNamespace(get_object=lambda service, path: manager if path == "/" else paths[path])
+    dbus = types.SimpleNamespace(SystemBus=lambda: bus, Interface=lambda obj, interface: obj,
+                                 Boolean=bool, String=str, exceptions=types.SimpleNamespace(DBusException=DBusError))
+    monkeypatch.setitem(sys.modules, "dbus", dbus)
+    monkeypatch.setattr(hardware, "bluetooth_adapters",
+                        lambda: [{"name": "hci0", "external": False}, {"name": "hci1", "external": True}])
+    scanner = ble.BleScanner().open()
+    assert scanner.adapter_path == "/org/bluez/hci0"
+    assert "hci1" in scanner.warning and "switched off" in scanner.warning
 
 
 def test_only_power_trouble_since_the_adapter_was_plugged_in_counts(tmp_path):

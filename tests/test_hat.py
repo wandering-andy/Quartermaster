@@ -195,6 +195,48 @@ def test_epaper_frame_is_the_panel_size_and_shows_the_counts():
     assert blank.tobytes() != busy.tobytes()
 
 
+def test_epaper_status_rows_and_centered_columns(monkeypatch):
+    from quartermaster.ui import epaper
+
+    status = {"state": "running", "wifi": 123, "ble": 45, "ble_ready": True, "aircraft": 6, "mesh": 7,
+              "adapters": [{"interface": "wlan1", "sweeps": 1}],
+              "adsb": {"state": "running"}, "lora": {"state": "listening"},
+              "gps": {"valid": True, "age_seconds": 0.1, "hdop": 0.9}}
+    assert epaper._rows(status, "") == [
+        ("+", "Wi-Fi", "123"), ("+", "Bluetooth", "45"), ("+", "Aircraft", "6"),
+        ("+", "Mesh nodes", "7"), ("+", "GPS", "age 0.1s HDOP 0.9")]
+    calls = []
+    original = epaper.ImageDraw.Draw
+
+    def recording(image):
+        draw = original(image)
+        text = draw.text
+
+        def capture(xy, value, *args, **kwargs):
+            calls.append((xy, value, kwargs.get("anchor")))
+            return text(xy, value, *args, **kwargs)
+        draw.text = capture
+        return draw
+
+    monkeypatch.setattr(epaper.ImageDraw, "Draw", recording)
+    epaper.render(status)
+    values = [(xy, value, anchor) for xy, value, anchor in calls if anchor == "ma"]
+    assert [xy for xy, _, _ in values] == [(187, y + 1) for y in range(0, 100, 20)]
+    assert [value for _, value, _ in values] == ["123", "45", "6", "7", "age 0.1s HDOP 0.9"]
+    assert not any(value in ("QUARTERMASTER", "ROWS", "Status", "Count") for _, value, _ in calls)
+
+
+def test_epaper_marks_failures_and_unavailable_radios():
+    from quartermaster.ui import epaper
+
+    rows = epaper._rows({"state": "running", "adapters": [{"error": "failed"}], "ble_error": "blocked",
+                         "adsb": {"state": "no_tools"}, "lora": {"state": "failed"},
+                         "gps": {"valid": True}, "gps_weak": True}, "")
+    assert [row[0] for row in rows] == ["X", "X", "X", "X", "-"]
+    assert [row[2] for row in rows] == ["0", "0", "-", "-", "-"]
+    assert [row[0] for row in epaper._rows({}, "absent")] == ["-", "-", "-", "-", "-"]
+
+
 def test_epaper_rotation_flips_the_rendered_status():
     from PIL import Image
     from quartermaster.ui import epaper

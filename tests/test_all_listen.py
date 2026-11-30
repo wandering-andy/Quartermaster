@@ -380,7 +380,7 @@ def run(root, cfg, adapters, client):
             deep = deepscan.DeepScan(c, connect=lambda: (client, "ready", ""), process=in_thread)
             deep.timers = False
             return deep
-        drive = Wardrive(dict(cfg, drive_alerts=False), Gps(FIX), root=root, adapters=adapters, ble=NoBle(),
+        drive = Wardrive(dict({"wifi_adapters": "all"}, **cfg, drive_alerts=False), Gps(FIX), root=root, adapters=adapters, ble=NoBle(),
                          fleet=Fleet, clock=lambda: NOW, deep=make if client is not None else None)
         drive.start()
         scanning = [a["interface"] for a in drive.fleet.adapters]

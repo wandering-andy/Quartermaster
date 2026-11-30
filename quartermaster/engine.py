@@ -713,9 +713,11 @@ class Wardrive:
         self._set_aside(self.tracker.forget(limit, idle))
 
     def _follow_adapters(self):
-        if self._hotplug and hasattr(self.fleet, "refresh"):
+        if (self._hotplug or self.cfg.get("wifi_adapters", "prefer_external") == "prefer_external") \
+                and hasattr(self.fleet, "refresh"):
             try:
-                self.adapters = hardware.wifi_adapters()
+                if self._hotplug:
+                    self.adapters = hardware.wifi_adapters()
                 chosen = self._chosen_adapters()
                 if self.deep is not None:
                     held = list(self.guard.parked) if self.guard is not None else []
@@ -726,8 +728,20 @@ class Wardrive:
                 pass
 
     def _chosen_adapters(self):
-        mode = self.cfg.get("wifi_adapters", "all")
+        mode = self.cfg.get("wifi_adapters", "prefer_external")
         adapters = [a for a in self.adapters if a.get("bands") or not a.get("phy")]
+        if mode == "prefer_external":
+            external = [a for a in adapters if a["external"]]
+            if not external:
+                return adapters
+            reports = {item["interface"]: item for item in self.fleet.status()} if self.fleet else {}
+            parked = self.guard.parked if self.guard is not None else ()
+            available = [a for a in external if a["interface"] not in parked]
+            if self.deep is not None and hasattr(self.deep, "managed"):
+                available = self.deep.managed(available)
+            if not available or all(reports.get(a["interface"], {}).get("error") for a in available):
+                return adapters
+            return external
         if mode == "external":
             external = [a for a in adapters if a["external"]]
             return external or adapters
@@ -1116,6 +1130,8 @@ class Wardrive:
                        deep=self.deep.status() if self.deep is not None else None,
                        power=self._power_status(),
                        adapters=self.radio_status(), ble_error=self.ble_error, ble_ready=self.ble_ready,
+                       ble_adapter=getattr(self.ble, "adapter_path", None),
+                       ble_warning=getattr(self.ble, "warning", ""),
                        error=self.error, failed=self.failed, gps=fix, privacy_fence=privacy,
                        gps_weak=bool(fix.get("valid") and limit and isinstance(hdop, (int, float)) and hdop > limit))
         return summary

@@ -134,7 +134,7 @@ def test_wardrive_saves_uploads_and_deletes(tmp_path, drawn):
     press(app, "W")
     assert app.wardriving and isinstance(app.screen, screens.Wardrive)
     text = screen_text(app, drawn)
-    assert "412" in text and "WARDRIVE" in text and "3 radios" in text and "Stop + save" in text
+    assert "412" in text and "WARDRIVE" in text and "2 radios" in text and "Stop + save" in text
     press(app, "TAB")
     assert app.screen.filter == "wifi"
     press(app, "ESC")
@@ -624,7 +624,7 @@ def test_keys_are_typed_tested_and_removed_on_the_device(tmp_path, drawn):
 def test_settings_are_saved_and_locked_while_scanning(tmp_path, drawn):
     app = make_app(tmp_path)
     press(app, "S", "RIGHT")
-    assert app.cfg["wifi_adapters"] == config.load(tmp_path / "config.json")["wifi_adapters"] == "external"
+    assert app.cfg["wifi_adapters"] == config.load(tmp_path / "config.json")["wifi_adapters"] == "all"
     press(app, "LEFT", "LEFT")
     assert app.cfg["wifi_adapters"] == "internal"
     press(app, "ENTER")
@@ -1304,7 +1304,7 @@ def test_the_hardware_and_wardrive_screens_show_the_nodes(tmp_path, drawn, ports
     assert "New node found  Stamp-C5 E4F6" in text and "Add it under Node > My nodes." in text
     press(app, "ESC", "W")
     rig.settle(5)
-    assert "3 radios + 1 node" in screen_text(app, drawn)
+    assert "2 radios + 1 node" in screen_text(app, drawn)
     press(app, "ESC", "H", "DOWN", "DOWN", "DOWN")
     text = screen_text(app, drawn)
     assert "ch 1 2 3 4" in text and "2 sweeps" in text
@@ -2066,7 +2066,7 @@ def test_the_wardrive_and_its_summary_count_aircraft_only_when_they_are_on(tmp_p
     press(app, "W")
     hear(app, plane("a1b2c3", 25.2, -77.7), plane("c0ffee"))
     texts = placed(app, monkeypatch)
-    assert "2 aircraft" in texts and "3 radios" in texts and texts["2 aircraft"][0] == texts["3 radios"][0]
+    assert "2 aircraft" in texts and "2 radios" in texts and texts["2 aircraft"][0] == texts["2 radios"][0]
     assert "WI-FI" in texts and "LOGGED" in texts
     press(app, "ENTER", "ENTER")
     text = screen_text(app, drawn)
@@ -2208,7 +2208,7 @@ def test_the_aircraft_count_is_amber_when_not_listening_and_left_out_when_it_doe
     assert placed(live, monkeypatch)["1 aircraft"][1] == gfx.MUTED
     monkeypatch.setattr(adsb.Receiver, "count", property(lambda self: 10 ** 16))
     texts = placed(live, monkeypatch)
-    assert "3 radios" in texts and not any(text.endswith(" aircraft") for text in texts)
+    assert "2 radios" in texts and not any(text.endswith(" aircraft") for text in texts)
     press(live, "ENTER", "ENTER")
 
 
@@ -2471,7 +2471,7 @@ def test_the_wardrive_and_its_summary_count_mesh_nodes(tmp_path, drawn, monkeypa
     press(app, "W")
     heard_meshtastic(app, 0x1A2B3C4D, 0x0BADCAFE)
     texts = placed(app, monkeypatch)
-    assert texts["2 mesh"][0] == texts["3 radios"][0] and texts["2 mesh"][1] == gfx.MUTED
+    assert texts["2 mesh"][0] == texts["2 radios"][0] and texts["2 mesh"][1] == gfx.MUTED
     press(app, "ENTER", "ENTER")
     text = screen_text(app, drawn)
     assert "WARDRIVE SAVED" in text and "Mesh nodes\n2" in text

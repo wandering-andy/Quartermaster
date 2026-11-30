@@ -29,48 +29,58 @@ def _clock(seconds):
     return "%d:%02d" % (hours, rest // 60)  # no seconds, so a quiet minute does not trigger a refresh
 
 
+def _rows(status, hat_state):
+    running = status.get("state") == "running"
+    adapters = status.get("adapters") or []
+    wifi = ("X" if any(a.get("error") for a in adapters) else
+            "+" if running and any(a.get("sweeps", 0) > 0 for a in adapters) else "-")
+    bluetooth = "X" if status.get("ble_error") else "+" if running and status.get("ble_ready") else "-"
+    aircraft = (status.get("adsb") or {}).get("state")
+    air = ("+" if running and aircraft in ("running", "system") else
+           "X" if aircraft in ("no_tools", "busy", "failed", "denied", "driver") else "-")
+    mesh = (status.get("lora") or {}).get("state") or hat_state
+    mesh_mark = ("+" if running and mesh == "listening" else
+                 "X" if mesh in ("failed", "no_band", "missing", "denied", "busy") else "-")
+    gps = status.get("gps") or {}
+    gps_mark = "+" if gps.get("valid") and not status.get("gps_weak") else "-"
+    details = []
+    if gps.get("age_seconds") is not None:
+        details.append("age %.1fs" % gps["age_seconds"])
+    if gps.get("hdop") is not None:
+        details.append("HDOP %.1f" % gps["hdop"])
+    return [(wifi, "Wi-Fi", str(status.get("wifi", 0))),
+            (bluetooth, "Bluetooth", str(status.get("ble", 0))),
+            (air, "Aircraft", str(status["aircraft"]) if status.get("aircraft") is not None else "-"),
+            (mesh_mark, "Mesh nodes", str(status["mesh"]) if status.get("mesh") is not None else "-"),
+            (gps_mark, "GPS", " ".join(details) or "-")]
+
+
 def render(status, hat_state=""):
     """Draw one status frame as a 1-bit image."""
     img = Image.new("1", SIZE, 1)
     draw = ImageDraw.Draw(img)
-    small, big = _font(11), _font(20)
-    state = str(status.get("state", "unknown")).upper()
-    draw.rectangle((0, 0, SIZE[0], 15), fill=0)
-    draw.text((3, 1), "QUARTERMASTER", font=small, fill=1)
-    draw.text((SIZE[0] - 3, 1), "%s %s" % (state, _clock(status.get("runtime", status.get("elapsed")))),
-              font=small, fill=1, anchor="ra")
-
-    def count(x, y, label, value):
-        draw.text((x, y), label, font=small, fill=0)
-        draw.text((x, y + 12), str(value), font=big, fill=0)
-
-    count(4, 20, "WI-FI", status.get("wifi", 0))
-    count(66, 20, "BLUETOOTH", status.get("ble", 0))
-    count(154, 20, "ROWS", status.get("rows", 0))
-    aircraft, mesh = status.get("aircraft"), status.get("mesh")
-    draw.text((4, 62), "AIR %s   MESH %s" % ("off" if aircraft is None else aircraft,
-                                           "-" if mesh is None else mesh), font=small, fill=0)
-
-    gps = status.get("gps") or {}
-    if gps.get("valid"):
-        fix = "GPS FIX"
-        if gps.get("hdop") is not None:
-            fix += "  HDOP %.1f" % gps["hdop"]
-    else:
-        fix = "GPS STALE" if gps.get("status") == "stale" else "GPS NO FIX"
-    draw.text((4, 78), fix, font=small, fill=0)
-
-    lora = status.get("lora")
-    radio = "LoRa %s" % (str(lora.get("state", "?")).upper() if lora else hat_state or "off")
-    draw.text((SIZE[0] - 4, 78), radio, font=small, fill=0, anchor="ra")
-    draw.line((0, 95, SIZE[0], 95), fill=0)
-
-    problem = status.get("failed") or status.get("error")
-    if problem:
-        footer = "! %s" % problem
-    else:
-        footer = "Skipped (no GPS): %d" % status.get("skipped_no_fix", 0)
-    draw.text((4, 100), footer[:38], font=small, fill=0)
+    label_font, small = _font(14), _font(10)
+    for index, (mark, label, value) in enumerate(_rows(status, hat_state)):
+        y = index * 20
+        if mark == "+":
+            draw.line((10, y + 9, 14, y + 13, 21, y + 5), fill=0, width=2)
+        elif mark == "X":
+            draw.line((11, y + 5, 20, y + 14), fill=0, width=2)
+            draw.line((20, y + 5, 11, y + 14), fill=0, width=2)
+        else:
+            draw.line((11, y + 10, 20, y + 10), fill=0, width=2)
+        draw.text((32, y + 1), label, font=label_font, fill=0)
+        font = _font(10 if label == "GPS" else 14)
+        if draw.textlength(value, font=font) > 116:
+            font = _font(8)
+            while value and draw.textlength(value, font=font) > 116:
+                value = value[:-1]
+        draw.text((187, y + 1), value, font=font, fill=0, anchor="ma")
+    problem = status.get("failed") or status.get("error") or status.get("ble_error") or status.get("ble_warning")
+    footer = "! " + str(problem) if problem else "Runtime " + _clock(status.get("runtime", status.get("elapsed")))
+    while footer and draw.textlength(footer, font=small) > SIZE[0] - 8:
+        footer = footer[:-1]
+    draw.text((4, 109), footer, font=small, fill=0)
     return img
 
 
