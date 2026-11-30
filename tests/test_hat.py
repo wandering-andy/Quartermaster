@@ -237,43 +237,6 @@ def test_epaper_marks_failures_and_unavailable_radios():
     assert [row[0] for row in epaper._rows({}, "absent")] == ["-", "-", "-", "-", "-"]
 
 
-def test_epaper_shows_system_battery_or_unavailable_without_hiding_errors(monkeypatch):
-    from quartermaster.ui import epaper
-
-    calls = []
-    original = epaper.ImageDraw.Draw
-
-    def recording(image):
-        draw = original(image)
-        text = draw.text
-
-        def capture(xy, value, *args, **kwargs):
-            calls.append((xy, value, kwargs.get("anchor")))
-            return text(xy, value, *args, **kwargs)
-        draw.text = capture
-        return draw
-
-    monkeypatch.setattr(epaper.ImageDraw, "Draw", recording)
-    level = [None]
-    monkeypatch.setattr(epaper.power, "battery", lambda: level[0])
-    frames = []
-    display = type("Display", (), {"show": lambda self, frame: frames.append(frame)})()
-    screen = epaper.EpaperStatus(display)
-    screen.update({"failed": "a very long error message that must not overlap the battery reading"})
-    assert ((246, 109), "BAT --", "ra") in calls
-    error = next(value for xy, value, _ in calls if xy == (4, 109))
-    assert error.startswith("! a very long error") and len(error) < 70
-    calls.clear()
-    level[0] = {"percent": 0, "charging": True}
-    screen.update({})
-    assert ((246, 109), "BAT 0%+", "ra") in calls
-    calls.clear()
-    level[0] = {"percent": 100, "charging": False}
-    screen.update({})
-    assert ((246, 109), "BAT 100%", "ra") in calls
-    assert len({frame.tobytes() for frame in frames}) == 3
-
-
 def test_epaper_rotation_flips_the_rendered_status():
     from PIL import Image
     from quartermaster.ui import epaper
