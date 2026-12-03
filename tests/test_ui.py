@@ -2509,7 +2509,7 @@ def test_a_full_counter_row_still_shows_the_mesh_count_and_a_stopped_cap_is_said
 
 
 def test_the_radios_count_never_runs_into_the_pills(tmp_path, monkeypatch):
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, wifi_adapters="all")
     press(app, "W")
     real = app.drive.status
     crowded = dict(bands={"2.4": 4321, "5": 2345, "6": 123}, watch={"alerts": 12, "urgent": False, "speaker": True},

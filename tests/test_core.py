@@ -813,7 +813,7 @@ def test_a_signal_switches_the_gps_supplies_off_while_the_app_is_still_closing(t
     monkeypatch.setattr(faults, "path", tmp_path / "errors.log")
     monkeypatch.setattr(wigle, "prune_empty", lambda logs: None)
     monkeypatch.setattr(signal, "signal", lambda sig, handler: handlers.__setitem__(sig, handler))
-    assert entry.main(["--no-splash"]) == 0
+    assert entry.main(["--display", "cardputer", "--no-splash"]) == 0
     assert seen["rails"] == ["0", "0"]
 
 

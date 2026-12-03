@@ -88,7 +88,7 @@ class BleScanner:
         try:
             bus = dbus.SystemBus()
             manager = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
-            objects = manager.GetManagedObjects()
+            objects = manager.GetManagedObjects(byte_arrays=True)
         except dbus.exceptions.DBusException as exc:
             if "AccessDenied" in str(exc.get_dbus_name()):
                 raise ScanUnavailable(ble_refusal(exc.get_dbus_name())) from exc
@@ -106,7 +106,9 @@ class BleScanner:
             raise ScanUnavailable("Bluetooth service stopped") from exc
         paths = self._candidates(objects)
         properties = objects.get(self.adapter_path, {}).get("org.bluez.Adapter1", {})
-        if (self.adapter_path not in paths or ("Powered" in properties and not properties["Powered"])
+        if not paths:
+            pass  # No adapters visible at all: keep using the one we have.
+        elif (self.adapter_path not in paths or ("Powered" in properties and not properties["Powered"])
                 or ("Discovering" in properties and not properties["Discovering"])):
             bus, manager = self.bus, self.manager
             self.close()

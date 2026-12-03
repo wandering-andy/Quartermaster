@@ -1,8 +1,19 @@
 import io
+import os
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from quartermaster import __main__ as cli, accounts, background, config, engine, faults, headless
+
+
+@pytest.fixture(autouse=True)
+def restore_umask():
+    """main() sets a process-wide umask; put it back so conftest's umask check passes."""
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
 
 
 class GPS:

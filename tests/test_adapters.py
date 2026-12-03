@@ -356,7 +356,7 @@ def test_ble_prefers_usb_falls_back_and_returns_after_usb_recovers(monkeypatch):
     objects = {path: {"org.bluez.Adapter1": {}} for path in adapters}
     objects[internal + "/dev_1"] = {"org.bluez.Device1": {"Address": "AA", "RSSI": -40}}
     objects[usb + "/dev_2"] = {"org.bluez.Device1": {"Address": "BB", "RSSI": -50}}
-    manager = types.SimpleNamespace(GetManagedObjects=lambda: objects)
+    manager = types.SimpleNamespace(GetManagedObjects=lambda **kwargs: objects)
     bus = types.SimpleNamespace(get_object=lambda service, path: manager if path == "/" else adapters[path])
     dbus = types.SimpleNamespace(SystemBus=lambda: bus, Interface=lambda obj, interface: obj,
                                  Boolean=bool, String=str,
@@ -440,7 +440,7 @@ def test_ble_starts_with_builtin_when_usb_is_blocked_and_reports_error(monkeypat
             pass
 
     paths = {"/org/bluez/hci0": Adapter(False), "/org/bluez/hci1": Adapter(True)}
-    manager = types.SimpleNamespace(GetManagedObjects=lambda: {p: {"org.bluez.Adapter1": {}} for p in paths})
+    manager = types.SimpleNamespace(GetManagedObjects=lambda **kwargs: {p: {"org.bluez.Adapter1": {}} for p in paths})
     bus = types.SimpleNamespace(get_object=lambda service, path: manager if path == "/" else paths[path])
     dbus = types.SimpleNamespace(SystemBus=lambda: bus, Interface=lambda obj, interface: obj,
                                  Boolean=bool, String=str, exceptions=types.SimpleNamespace(DBusException=DBusError))
