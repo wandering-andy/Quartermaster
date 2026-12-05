@@ -11,6 +11,59 @@ from quartermaster import __main__, hardware, lora, updates_check
 from tools import build_deb
 
 
+def test_hardware_test_script_bootstraps_and_runs_isolated_dashboard(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "tools/pi-hardware-test.sh"
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    trace = tmp_path / "trace"
+    home = tmp_path / "home"
+    home.mkdir()
+
+    def command(name, body):
+        path = commands / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+
+    command("id", 'case "$1" in -u) echo 1000 ;; -un) echo pi ;; esac')
+    command("getent", "exit 0")
+    command("raspi-config", "exit 0")
+    command("sudo", 'echo "$*" >> "$TRACE"')
+    command("python3", """mkdir -p "$4/bin"
+cat > "$4/bin/python" <<'EOF'
+#!/bin/sh
+echo "pip $*" >> "$TRACE"
+EOF
+cat > "$4/bin/quartermaster" <<'EOF'
+#!/bin/sh
+echo "qm $* | $QUARTERMASTER_HOME | $QUARTERMASTER_CONFIG | $QUARTERMASTER_ACCOUNTS" >> "$TRACE"
+EOF
+chmod +x "$4/bin/python" "$4/bin/quartermaster" """)
+    env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"], HOME=str(home), TRACE=str(trace))
+    subprocess.run(["bash", str(script), "setup"], env=env, check=True, capture_output=True, text=True)
+    subprocess.run(["bash", str(script), "test", "us"], env=env, check=True, capture_output=True, text=True)
+    calls = trace.read_text()
+    assert "apt-get install -y --no-upgrade" in calls
+    assert "raspi-config nonint do_spi 0" in calls and "raspi-config nonint do_serial 2" in calls
+    assert "usermod -aG dialout pi" in calls
+    assert "qm --set auto_upload false --set gps_source /dev/serial0 --set lora on --set country US" in calls
+    assert "qm --probe" in calls and "qm --dashboard" in calls
+    assert str(home / ".local/share/quartermaster-hardware-test/config.json") in calls
+    assert str(home / ".local/share/quartermaster-hardware-test/accounts.json") in calls
+    assert subprocess.run(["bash", str(script), "test"], env=env, capture_output=True).returncode == 2
+
+
+def test_hardware_test_settings_are_accepted_by_the_real_cli(tmp_path):
+    env = dict(os.environ, QUARTERMASTER_CONFIG=str(tmp_path / "config.json"))
+    subprocess.run(
+        [os.sys.executable, "-m", "quartermaster", "--set", "auto_upload", "false",
+         "--set", "gps_source", "/dev/serial0", "--set", "lora", "on", "--set", "country", "US"],
+        env=env, check=True, capture_output=True, text=True,
+    )
+    saved = json.loads((tmp_path / "config.json").read_text())
+    assert saved["auto_upload"] is False
+    assert saved["gps_source"] == "/dev/serial0" and saved["lora"] is True and saved["country"] == "US"
+
+
 @pytest.mark.parametrize("profile", ["st7735-128", "st7789-240"])
 def test_pi_probe_uses_usb_gps_without_probing_the_hat(profile, monkeypatch, capsys):
     monkeypatch.setattr(__main__.os, "umask", lambda _: None)

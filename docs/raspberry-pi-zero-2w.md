@@ -46,6 +46,19 @@ The Waveshare HAT includes an L76K GNSS module. The Pi Zero 2 W primary UART is 
 
 The target HAT is the 868/915 MHz version for US use. Existing US mesh profiles use the 902-928 MHz region; set the application country to `US`. The HAT uses SPI0 with software chip select on BCM GPIO21 (physical pin 40), RESET GPIO18 (pin 12), BUSY GPIO20 (pin 38), DIO1/IRQ GPIO16 (pin 36), and TXEN GPIO6 (pin 31); RXEN is unused. It uses `/dev/spidev0.0`, or `/dev/spidev0.1` with e-Paper, with hardware chip select disabled. Standard Pi Zero 2 W SPI0 pins are MOSI physical pin 19 (BCM GPIO10), MISO pin 21 (BCM GPIO9), and SCLK pin 23 (BCM GPIO11). Waveshare's text says SX1262 DIO2 controls the RF switch. The port is receive-only and drives TXEN high for receive; Cardputer GPIO/CE pins are not reused.
 
+For an initial source-checkout test on Raspberry Pi OS, disconnect the e-Paper HAT and run the following as your normal user. Setup installs missing packages, enables SPI and the hardware UART, disables the serial login console, and adds device groups. It does not reboot or enable autostart.
+
+```sh
+bash tools/pi-hardware-test.sh setup
+sudo reboot
+# Reconnect, return to the repository, and substitute your country code:
+bash tools/pi-hardware-test.sh test US
+```
+
+The test uses separate settings and logs under `~/.local/share/quartermaster-hardware-test`, disables uploads, probes devices, then starts a foreground dashboard; stop it with Ctrl-C. GPS may require an outdoor view. The radio's software chip select has received packets on the HAT, but an SPI device being present alone does not establish that the radio is communicating.
+
+For the stacked e-Paper and LoRa HATs, Quartermaster uses its own e-Paper GPIO/SPI backend rather than Waveshare's backend, which claims the LoRa reset on BCM 18. The display uses SPI0 CE0; the radio uses `/dev/spidev0.1` with hardware chip select disabled and BCM 21 as software chip select. Quartermaster coordinates their transfers within its collector process. Do not run another SPI program concurrently. This combined setup still requires hardware verification; power off before attaching or removing HATs.
+
 ## Porting Sequence
 
 1. **Establish a baseline.** Record the upstream commit, target OS/image, architecture, expected UI, adapter list, and required features. Run the existing tests before edits and keep the output as the comparison baseline.
