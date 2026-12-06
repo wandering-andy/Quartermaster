@@ -1,8 +1,16 @@
 import importlib.util
 from pathlib import Path
 import re
+import sys
+import types
+import pytest
+try:
+    import tomllib
+except ImportError:
+    import tomli as tomllib
 
 from quartermaster.system import hardware
+from quartermaster.radio import ble
 from quartermaster.ui import app as app_module, gfx, screens
 from tests.fakes import NO_FIX, Hardware
 from tests.test_ui import make_app, press, screen_text
@@ -296,6 +304,43 @@ def test_the_package_brings_usb_modeswitch_and_the_wifi_firmware():
     assert "firmware-misc-nonfree" not in build_deb.DEPENDS
     needed = {chip[3] for chip in hardware.CHIPS.values() if chip[3]}
     assert needed - {"firmware-misc-nonfree"} <= set(build_deb.WIFI_FIRMWARE)
+
+
+def test_python_package_declares_console_entrypoint_and_optional_pi_hardware():
+    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    project = metadata["project"]
+    assert project["name"] == "quartermaster"
+    assert project["scripts"]["quartermaster"] == "quartermaster.__main__:main"
+    assert "Pillow>=9.4" in project["dependencies"]
+    assert "pyserial>=3.5" in project["dependencies"]
+    assert "gpiod>=2.0" in project["optional-dependencies"]["pi-hat"]
+    assert "spidev>=3.6" in project["optional-dependencies"]["pi-hat"]
+
+
+def test_ble_probe_reports_missing_dbus_and_visible_adapter(monkeypatch):
+    monkeypatch.setitem(sys.modules, "dbus", None)
+    assert ble.probe() == "python3-dbus is unavailable"
+
+    manager = types.SimpleNamespace(GetManagedObjects=lambda: {"/org/bluez/hci0": {"org.bluez.Adapter1": {}}})
+    bus = types.SimpleNamespace(get_object=lambda *args: object())
+    dbus = types.SimpleNamespace(SystemBus=lambda: bus, Interface=lambda *args: manager,
+                                 exceptions=types.SimpleNamespace(DBusException=Exception))
+    monkeypatch.setitem(sys.modules, "dbus", dbus)
+    assert ble.probe() == "adapter /org/bluez/hci0"
+
+
+def test_ble_removed_adapter_is_not_reported_as_scanning(monkeypatch):
+    manager = types.SimpleNamespace(GetManagedObjects=lambda **kwargs: {})
+    bus = types.SimpleNamespace(get_object=lambda service, path: manager)
+    dbus = types.SimpleNamespace(SystemBus=lambda: bus, Interface=lambda obj, interface: obj,
+                                 exceptions=types.SimpleNamespace(DBusException=RuntimeError))
+    monkeypatch.setitem(sys.modules, "dbus", dbus)
+    scanner = ble.BleScanner()
+    scanner.started, scanner.manager, scanner.adapter_path = True, manager, "/org/bluez/hci0"
+    scanner.dbus = dbus
+    with pytest.raises(ble.ScanUnavailable, match="No Bluetooth adapter found"):
+        scanner.scan()
+    assert not scanner.started
 
 
 def test_only_power_trouble_since_the_adapter_was_plugged_in_counts(tmp_path):

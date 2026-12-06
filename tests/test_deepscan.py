@@ -884,7 +884,8 @@ def test_deep_scan_logs_what_it_hears_and_puts_everything_back_at_stop(tmp_path)
     heard = []
     Fleet.found = [dict(networks(1)[0], bssid=AP, ssid="Harbor", rssi=-70)]
     try:
-        cfg = {"deep_scan": True, "radio_tuning": True, "direct_scan": True, "drive_alerts": False}
+        cfg = {"deep_scan": True, "radio_tuning": True, "direct_scan": True, "drive_alerts": False,
+               "wifi_adapters": "all"}
         drive = Wardrive(cfg, Gps(FIX), root=tmp_path, adapters=[ALFA, AC1200, BUILTIN], fleet=Fleet,
                          clock=lambda: NOW, deep=deep_with(client))
         drive.start()
@@ -917,7 +918,7 @@ def test_deep_scan_logs_what_it_hears_and_puts_everything_back_at_stop(tmp_path)
 
 def test_a_monitor_that_fails_leaves_every_adapter_scanning(tmp_path):
     client = FakeClient(fail={"capture"})
-    drive = Wardrive({"deep_scan": True, "drive_alerts": False}, Gps(FIX), root=tmp_path,
+    drive = Wardrive({"deep_scan": True, "drive_alerts": False, "wifi_adapters": "all"}, Gps(FIX), root=tmp_path,
                      adapters=[ALFA, AC1200, BUILTIN], fleet=Fleet, clock=lambda: NOW, deep=deep_with(client))
     drive.start()
     assert [a["interface"] for a in drive.fleet.adapters] == ["wlan1", "wlan2", "wlan0"]
@@ -925,7 +926,7 @@ def test_a_monitor_that_fails_leaves_every_adapter_scanning(tmp_path):
     assert drive.status()["deep"]["error"].startswith("Monitor failed")
     drive.stop()
     alone = FakeClient()
-    drive = Wardrive({"deep_scan": True, "drive_alerts": False}, Gps(FIX), root=tmp_path / "alone",
+    drive = Wardrive({"deep_scan": True, "drive_alerts": False, "wifi_adapters": "all"}, Gps(FIX), root=tmp_path / "alone",
                      adapters=[ALFA, BUILTIN], fleet=Fleet, clock=lambda: NOW, deep=deep_with(alone))
     drive.start()
     assert [a["interface"] for a in drive.fleet.adapters] == ["wlan1", "wlan0"]
@@ -950,7 +951,7 @@ def test_flock_probes_and_floods_heard_by_deep_scan_reach_drive_alerts(tmp_path)
 def run_drive(root, cfg, deep):
     Fleet.found = networks(200, seed=9)
     try:
-        drive = Wardrive(dict(cfg, drive_alerts=False), Gps(FIX), root=root, adapters=[ALFA, AC1200, BUILTIN],
+        drive = Wardrive(dict({"wifi_adapters": "all"}, **cfg, drive_alerts=False), Gps(FIX), root=root, adapters=[ALFA, AC1200, BUILTIN],
                          ble=NoBle(), fleet=Fleet, clock=lambda: NOW, deep=deep)
         drive.start()
         drive.stop()

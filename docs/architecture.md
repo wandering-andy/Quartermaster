@@ -128,15 +128,15 @@ flowchart TD
 
 | Package | Modules | Responsibility |
 | --- | --- | --- |
-| `system` | `config`, `faults`, `names`, `ownership`, `hardware`, `power`, `powerguard`, `selfupdate` | Settings on disk, error notes, safe display of names heard on the air, which mode owns the radios, hardware discovery, the battery and the 5 V rails, USB power budgeting, noticing an update |
-| `logbook` | `gnss`, `tracker`, `wigle` | GPS from any receiver, one record per device with its strongest and weakest sighting, the WigleWifi-1.6 log format and its journals |
+| `system` | `background`, `config`, `faults`, `names`, `ownership`, `hardware`, `power`, `powerguard`, `selfupdate`, `spibus` | Settings on disk, headless process management, error notes, hardware discovery, power, radio ownership and shared SPI coordination |
+| `logbook` | `export_logs`, `gnss`, `tracker`, `wigle` | Exporting finalized logs, GPS, device records, the WigleWifi-1.6 log format and its journals |
 | `radio` | `wifi`, `ble`, `deepscan`, `monitor`, `planner`, `helper_client` | Managed Wi-Fi scans on every adapter, Bluetooth LE, monitor-mode listening and its frame parser, sharing channels between radios, the client of the privileged helper |
 | `aircraft` | `adsb`, `mode_s`, `skyview` | The RTL-SDR receiver, Mode S and ADS-B decoding, the aircraft viewer |
 | `alerts` | `drive_watch`, `recon`, `recon_vendors`, `dragon_link`, `tones` | Recognizing surveillance devices, Drive Alerts, a Dragon Detector on USB, alert sounds |
 | `lora` | `sx1262`, `mesh`, `meshpackets`, `lorawan` | The Cap LoRa-1262 radio, Meshtastic and MeshCore nodes, LoRaWAN operators |
 | `nodes` | `esp32`, `flasher`, `biscuit`, `jcmk` | ESP32 nodes over USB serial, flashing them, and the two modes in which Quartermaster is itself a 6 GHz node |
-| `online` | `uploads`, `accounts`, `stats`, `sitelogos`, `updates_check`, `setup_server`, `qr` | Uploads, upload keys, your standing on each site, update checks, the phone setup page and its QR code |
-| `modes` | `engine`, `recon_engine` | The two modes that own the radios: the wardrive, which logs, and Recon, which only watches |
+| `online` | `uploads`, `accounts`, `bootconf`, `stats`, `sitelogos`, `updates_check`, `setup_server`, `qr` | Uploads and keys, boot settings and account handoff, your standing on each site, update checks and phone setup |
+| `modes` | `engine`, `headless`, `recon_engine` | The wardrive and Recon modes that own the radios, plus the headless collector runner |
 | `ui` | `app`, `screens`, `*_screen(s)`, `square`, `gfx`, `icons`, `splash`, `display`, `hat`, `keys` | Navigation and the main loop, every screen, the square HAT layouts, themes and drawing, the CardputerZero framebuffer, the Waveshare HATs, keyboard input mapped to logical keys |
 
 `__main__` sits above all of them: it parses the arguments, opens the display and input of the device, starts the

@@ -96,13 +96,18 @@ def test_applying_the_boot_file_changes_the_display_only_for_a_valid_choice(tmp_
     assert not list(tmp_path.glob("*.new"))
 
 
-@pytest.mark.parametrize("profile", boot_config.PROFILES)
+def test_an_autostart_line_never_changes_the_display_choice():
+    assert boot_config.parse("auto_start=true\ndisplay=st7735-128\n") == "st7735-128"
+    assert boot_config.parse("auto_start=true\n") is None
+
+
+@pytest.mark.parametrize("profile", boot_config.IMAGE_PROFILES)
 def test_the_boot_partition_template_selects_its_hat(profile):
     template = (IMAGE / "quartermaster.txt").read_text()
     assert template.count("@HAT@") == 1
     text = template.replace("@HAT@", profile)
     assert boot_config.parse(text) == profile
-    for other in boot_config.PROFILES:
+    for other in boot_config.IMAGE_PROFILES:
         assert other in text
     lines = text.splitlines()
     assert lines[-1] == "display=" + profile and all(line.startswith("#") for line in lines[:-1])
@@ -883,7 +888,7 @@ def test_the_imager_list_refuses_duplicates_and_writes_json(tmp_path, capsys):
     with pytest.raises(ValueError, match="no image"):
         imager_os_list.os_list([], "o/r", "pi-v1.2.8")
     paths = []
-    for hat in boot_config.PROFILES:
+    for hat in boot_config.IMAGE_PROFILES:
         paths.append(tmp_path / (hat + ".json"))
         paths[-1].write_text(json.dumps(meta(hat)))
     assert imager_os_list.main(["--repo", "o/r", "--tag", "pi-v1.2.8", *map(str, paths)]) == 0
@@ -897,7 +902,7 @@ def test_the_imager_list_refuses_duplicates_and_writes_json(tmp_path, capsys):
 
 
 def test_each_image_is_named_after_its_waveshare_hat(tmp_path, capsys):
-    names = [imager_os_list.image_name(hat, "1.2.9") for hat in boot_config.PROFILES]
+    names = [imager_os_list.image_name(hat, "1.2.9") for hat in boot_config.IMAGE_PROFILES]
     assert names == ["quartermaster-pi-1.2.9-waveshare-1.44inch-lcd-hat", "quartermaster-pi-1.2.9-waveshare-1.3inch-lcd-hat"]
     for hat, version in (("hdmi", "1.2.9"), ("st7735-128", ""), ("st7735-128", "1.2.9 x"), ("st7735-128", "../1")):
         with pytest.raises(ValueError):
@@ -918,7 +923,7 @@ def test_each_image_is_named_after_its_waveshare_hat(tmp_path, capsys):
     (tmp_path / "tools").symlink_to(ROOT / "tools")
     (tmp_path / "build" / "pi").mkdir(parents=True)
     (tmp_path / "build" / "pi" / "quartermaster-pi_9.9.9_all.deb").write_bytes(b"")
-    for hat in (*boot_config.PROFILES, "hdmi"):
+    for hat in (*boot_config.IMAGE_PROFILES, "hdmi"):
         found = tmp_path / ("env-" + hat)
         result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", named], cwd=tmp_path,
                                 env={"PATH": os.environ["PATH"], "HAT": hat, "VERSION": "9.9.9", "GITHUB_ENV": str(found)},
@@ -1000,7 +1005,7 @@ def test_the_image_workflow_builds_both_hats_on_tags_monthly_and_on_request():
                                        "cancel-in-progress": False}
     image = workflow["jobs"]["image"]
     assert image["needs"] == "release" and image["runs-on"] == "ubuntu-24.04"
-    assert tuple(image["strategy"]["matrix"]["hat"]) == boot_config.PROFILES
+    assert tuple(image["strategy"]["matrix"]["hat"]) == boot_config.IMAGE_PROFILES
     steps = "\n".join(step.get("run", "") for step in image["steps"])
     assert 'sudo tools/build_image.sh --hat "$HAT" --deb "$DEB"' in steps
     assert "2147483648" in steps and "qemu-user-static" in steps
@@ -1110,7 +1115,7 @@ def test_no_image_is_published_before_it_started_in_an_emulated_pi():
     assert boot["needs"] == ["release", "image"] and "boot" in jobs["publish"]["needs"]
     assert boot["runs-on"] == "ubuntu-24.04" and 60 <= boot["timeout-minutes"] <= 150
     rows = boot["strategy"]["matrix"]["include"]
-    assert tuple(row["hat"] for row in rows) == boot_config.PROFILES
+    assert tuple(row["hat"] for row in rows) == boot_config.IMAGE_PROFILES
     assert sorted(row["options"] for row in rows) == ["", "--imager"]
     assert boot["env"]["HAT"] == "${{ matrix.hat }}" and boot["env"]["OPTIONS"] == "${{ matrix.options }}"
     steps = {step.get("name"): step.get("run", "") for step in boot["steps"]}
@@ -1198,7 +1203,7 @@ def test_a_pi_release_is_only_made_or_reused_for_the_commit_that_was_tested(
         assert notes.read_text() == pi_release_notes.notes("owner/repo", "pi-v9.9.9", head)
         assert "/%s/docs/screens/diy/240/aircraft.png' width='200'" % head in notes.read_text()
         assert "The images are added to this release shortly after it is published." in notes.read_text()
-        for hat in boot_config.PROFILES:
+        for hat in boot_config.IMAGE_PROFILES:
             assert "`%s.img.xz`" % imager_os_list.image_name(hat, "9.9.9") in notes.read_text(), hat
 
 
@@ -1532,3 +1537,89 @@ def test_the_diy_guide_says_a_new_pi_release_is_a_prerelease_until_it_is_tested(
     promoted = (WORKFLOWS / "promote-pi.yml").read_text()
     assert 'gh release create "$TAG" "${tag_option[@]}" --prerelease --latest=false' in created
     assert "--prerelease=false --latest=false" in promoted
+
+
+boot_settings = load_image_module("boot_settings")
+
+
+def test_boot_settings_parse_keeps_secrets_exactly_and_ignores_comments_and_legacy_lines():
+    found = boot_settings.parse(
+        "# country=XX\ncountry = us  # where\nwifi_password = 'pa#ss word'\nwigle_token=abc#def\n"
+        "1.44 inch HAT (128x128):  st7735-128\nst7789-240\nlora: off\n")
+    assert found == {"country": "us", "wifi_password": "pa#ss word", "wigle_token": "abc#def", "lora": "off"}
+
+
+def test_boot_settings_keep_quoted_comma_and_hash_in_ignored_network_name():
+    from quartermaster.system import config
+
+    pairs = boot_settings.parse('ignore="Home, #1",Guest\nprivacy_fence=40,-105,500\n')
+    assert pairs["ignore"] == '"Home, #1",Guest'
+    assert config.parse_ignore(pairs["ignore"]) == ["Home, #1", "Guest"]
+    assert boot_settings.settings_payload(pairs)["settings"]["privacy_fence"] == "40,-105,500"
+
+
+def test_boot_settings_hand_the_app_only_valid_looking_settings_and_keep_the_file_private(tmp_path):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    pairs = boot_settings.parse("country=US\nlora=\nble=off\nstatus_screen=oled\nwigle_name=AID1\nwigle_token=tok12345\n"
+                                "wifi_ssid=Home\ndisplay=st7789-240\nauto_start=true\n")
+    assert boot_settings.settings_payload(pairs) == {"settings": {"country": "US", "ble": "off", "auto_start": "true"},
+                                                     "accounts": {"wigle_name": "AID1", "wigle_token": "tok12345"}}
+    me = boot_settings.pwd.getpwuid(os.getuid())
+    assert "3 setting(s) and 2 upload key(s)" in boot_settings.apply_settings(pairs, str(etc), me)
+    assert (etc / "settings").stat().st_mode & 0o777 == 0o600
+    assert json.loads((etc / "settings").read_text())["accounts"]["wigle_token"] == "tok12345"
+    assert boot_settings.apply_status_screen(pairs, str(etc)) == "status screen is oled"
+    assert (etc / "status_screen").read_text() == "oled\n"
+    assert "off" in boot_settings.apply_status_screen({"status_screen": "none"}, str(etc))
+    assert not (etc / "status_screen").exists()
+    assert "not one of" in boot_settings.apply_status_screen({"status_screen": "crt"}, str(etc))
+
+
+def test_removed_boot_settings_do_not_reapply_stale_values(tmp_path):
+    me = boot_settings.pwd.getpwuid(os.getuid())
+    boot_settings.apply_settings({"ble": "off"}, str(tmp_path), me)
+    assert (tmp_path / "settings").exists()
+    boot_settings.apply_settings({"display": "st7789-240"}, str(tmp_path), me)
+    assert not (tmp_path / "settings").exists()
+
+
+def test_the_wifi_profile_is_a_private_networkmanager_keyfile_that_never_logs_the_password(tmp_path):
+    message = boot_settings.apply_wifi({"wifi_ssid": "Café", "wifi_password": "p\\ass;word", "wifi_hidden": "yes"},
+                                       str(tmp_path), reload=False)
+    path = tmp_path / "quartermaster-wifi.nmconnection"
+    text = path.read_text()
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "ssid=67;97;102;195;169;" in text and "psk=p\\\\ass;word" in text and "hidden=true" in text
+    assert "ass" not in message and "Café" in message
+    for bad in ({"wifi_ssid": "Home", "wifi_password": "short"}, {"wifi_ssid": "x" * 33},
+                {"wifi_ssid": "Home", "wifi_password": "bad\nnewline!"}):
+        before = path.read_text()
+        assert "keeping the current Wi-Fi" in boot_settings.apply_wifi(bad, str(tmp_path), reload=False)
+        assert path.read_text() == before
+    assert boot_settings.apply_wifi({"wifi_ssid": "", "wifi_password": "whatever12"}, str(tmp_path), reload=False) is None
+    boot_settings.apply_wifi({"wifi_ssid": "Open"}, str(tmp_path), reload=False)
+    assert "wifi-security" not in path.read_text()
+
+
+def test_scrub_blanks_only_secret_values_and_a_blank_secret_is_then_ignored(tmp_path):
+    boot = tmp_path / "quartermaster.txt"
+    boot.write_text("# wigle_token=keep this comment\ncountry=US\nwifi_ssid=Home\nwifi_password=hunter2hunter2\n"
+                    "wigle_token = tok12345\nscrub=yes\ndisplay=st7789-240\n")
+    etc, nm = tmp_path / "etc", tmp_path / "nm"
+    etc.mkdir()
+    me = boot_settings.pwd.getpwuid(os.getuid())
+    lines = boot_settings.apply(str(boot), str(etc), str(nm), me, reload=False)
+    assert any("blanked" in line for line in lines) and "hunter2" not in "".join(lines)
+    text = boot.read_text()
+    assert "hunter2" not in text and "tok12345" not in text and "# wigle_token=keep this comment" in text
+    assert "wifi_ssid=Home" in text and text.endswith("display=st7789-240\n")
+    profile = (nm / "quartermaster-wifi.nmconnection").read_text()
+    assert "psk=hunter2hunter2" in profile
+    boot_settings.apply(str(boot), str(etc), str(nm), me, reload=False)  # the next boot must not undo it
+    assert (nm / "quartermaster-wifi.nmconnection").read_text() == profile
+
+
+def test_the_boot_config_script_calls_the_settings_step_and_the_image_installs_it():
+    assert "import boot_settings" in (IMAGE / "boot_config.py").read_text()
+    assert '"$mnt/usr/local/lib/quartermaster-image/boot_settings.py"' in SCRIPT.read_text()

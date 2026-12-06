@@ -58,8 +58,6 @@ class BleScanner:
         except dbus.exceptions.DBusException as exc:
             if "InProgress" not in str(exc.get_dbus_name()):
                 raise ScanUnavailable(ble_refusal(exc.get_dbus_name(), str(exc))) from exc
-        # Only a fully started scanner is kept, so a refusal (Bluetooth blocked, adapter
-        # still powering up) is retried on the next scan instead of silently finding nothing.
         self.bus, self.manager, self.adapter_path, self.adapter = bus, manager, path, adapter
         self.started = True
         return self
@@ -117,3 +115,19 @@ class BleScanner:
                 pass
         self.started = False
         self.bus = self.adapter = None
+
+
+def probe():
+    """Check D-Bus, BlueZ, and adapter visibility without powering or scanning an adapter."""
+    try:
+        import dbus
+    except ImportError:
+        return "python3-dbus is unavailable"
+    try:
+        bus = dbus.SystemBus()
+        manager = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
+        objects = manager.GetManagedObjects()
+    except dbus.exceptions.DBusException as exc:
+        return "BlueZ unavailable (%s)" % (exc.get_dbus_name().rsplit(".", 1)[-1] or "D-Bus error")
+    adapter = next((path for path, interfaces in objects.items() if "org.bluez.Adapter1" in interfaces), None)
+    return "adapter %s" % adapter if adapter else "no Bluetooth adapter found"

@@ -12,6 +12,7 @@ from pathlib import Path
 import random
 import struct
 import sys
+import threading
 import time
 import types
 import uuid
@@ -20,6 +21,7 @@ import pytest
 
 from quartermaster.logbook import wigle
 from quartermaster.lora import mesh, meshpackets, sx1262
+from quartermaster.lora import sx1262 as lora
 from quartermaster.modes import engine
 from quartermaster.modes.engine import Wardrive
 from quartermaster.online import uploads
@@ -191,6 +193,141 @@ def test_the_radio_is_powered_for_lora_and_the_gps_never_cuts_that_power(monkeyp
     assert chip.released == chip.spi_closed == chip.bus_closed == 1 and chip.sent[-1] == 0x80
     with pytest.raises(sx1262.RadioError):
         radio.receive(0)
+
+
+def test_waveshare_hat_uses_manual_chip_select_for_every_spi_transfer(monkeypatch, tmp_path):
+    device = tmp_path / "spidev0.0"
+    device.write_text("")
+    requests, opened, closed, outputs, selects = [], [], [], [], []
+
+    class Lines:
+        def get_value(self, pin):
+            assert pin in next(iter(requests[-1][2]))
+            return "INACTIVE"
+
+        def reconfigure_lines(self, config):
+            outputs.append(config)
+            if 21 in config:
+                selects.append(config[21]["output_value"])
+
+        def set_value(self, pin, value):
+            if pin == 21:
+                selects.append(value)
+
+        def release(self):
+            closed.append("gpio")
+
+    gpiod = types.SimpleNamespace(
+        request_lines=lambda path, consumer, config: requests.append((path, consumer, config)) or Lines(),
+        LineSettings=lambda **values: values,
+        line=types.SimpleNamespace(Direction=types.SimpleNamespace(INPUT="in", OUTPUT="out"),
+                                   Value=types.SimpleNamespace(ACTIVE="ACTIVE", INACTIVE="INACTIVE")))
+
+    class Spi:
+        mode = max_speed_hz = None
+
+        def __init__(self):
+            self.registers = {}
+
+        def open(self, bus, chip_select):
+            opened.append((bus, chip_select))
+
+        def xfer2(self, data):
+            assert self.no_cs is True and selects[-1] == "INACTIVE"
+            result = [0] * len(data)
+            if data[0] == 0x0D:
+                address = int.from_bytes(bytes(data[1:3]), "big")
+                self.registers[address] = bytes(data[3:])
+            elif data[0] == 0x1D:
+                address = int.from_bytes(bytes(data[1:3]), "big")
+                result[4:] = self.registers.get(address, bytes(len(data) - 4))
+            elif data[0] == 0x11:
+                result[2] = 1
+            return result
+
+        def close(self):
+            closed.append("spi")
+
+    def modules(antenna_switch):
+        assert antenna_switch is False
+        return gpiod, types.SimpleNamespace(SpiDev=Spi), None
+
+    monkeypatch.setattr(lora, "_modules", modules)
+    monkeypatch.setattr(lora.time, "sleep", lambda seconds: None)
+    radio = lora.WaveshareRadio(device)
+    assert radio.open(US[0]) is radio
+    assert opened == [(0, 0)]
+    assert list(requests[0][2]) == [(18, 20, 16, 6, 21)]
+    assert (lora.WAVESHARE_RESET, lora.WAVESHARE_BUSY, lora.WAVESHARE_IRQ) == (18, 20, 16)
+    assert lora.WAVESHARE_TXEN == 6
+    assert any(config.get(6, {}).get("output_value") == "ACTIVE" for config in outputs)
+    assert radio._spi.registers[0x08AC] == b"\x94"
+    assert radio.receive(0) is None
+    radio.close()
+    assert selects[0] == "ACTIVE"
+    assert selects[1:] == ["INACTIVE", "ACTIVE"] * ((len(selects) - 1) // 2)
+    assert closed == ["spi", "gpio"]
+
+
+def test_waveshare_hat_is_rechecked_when_spi_appears(tmp_path):
+    device = tmp_path / "spidev0.0"
+    hat = sx1262.WaveshareHat(device)
+    hat.start()
+    assert hat.state == sx1262.ABSENT and not hat.look_again()
+    device.touch()
+    assert hat.look_again() and hat.found
+    assert not hat.look_again()
+    hat.start(False)
+    assert not hat.look_again() and hat.state == sx1262.OFF
+
+
+def test_waveshare_deasserts_chip_select_if_spi_transfer_fails():
+    events = []
+    radio = lora.WaveshareRadio()
+    radio._gpio = types.SimpleNamespace(active=lambda pin: False, set=lambda pin, value: events.append((pin, value)))
+
+    def fail(data):
+        raise OSError("SPI transfer failed")
+
+    radio._spi = types.SimpleNamespace(xfer2=fail)
+    with pytest.raises(OSError, match="SPI transfer failed"):
+        radio._command(0x11, read=1)
+    assert events == [(21, False), (21, True)]
+
+
+def test_display_cannot_transfer_while_lora_chip_select_is_asserted():
+    from quartermaster.ui.epaper_spi import DisplayIO
+
+    selected, release, sent, display_started = (threading.Event() for _ in range(4))
+    radio = lora.WaveshareRadio()
+    radio._gpio = types.SimpleNamespace(active=lambda pin: False, set=lambda pin, value: None)
+
+    def transfer(data):
+        selected.set()
+        assert release.wait(2)
+        return [0] * len(data)
+
+    radio._spi = types.SimpleNamespace(xfer2=transfer)
+    display = object.__new__(DisplayIO)
+    display.spi = types.SimpleNamespace(writebytes=lambda data: sent.set())
+    radio_thread = threading.Thread(target=radio._command, args=(0x11,), daemon=True)
+
+    def write_display():
+        display_started.set()
+        display.spi_writebyte([1])
+
+    display_thread = threading.Thread(target=write_display, daemon=True)
+    radio_thread.start()
+    assert selected.wait(2)
+    display_thread.start()
+    try:
+        assert display_started.wait(2)
+        assert not sent.wait(0.1)
+    finally:
+        release.set()
+        radio_thread.join(2)
+        display_thread.join(2)
+    assert sent.is_set() and not radio_thread.is_alive() and not display_thread.is_alive()
 
 
 def test_a_supply_the_gps_switched_on_stays_on_while_the_radio_uses_it(monkeypatch, tmp_path):

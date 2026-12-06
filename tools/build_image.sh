@@ -294,6 +294,7 @@ log "Configuring the $hat display and autostart"
 printf '%s\n' "$hat" > "$mnt/etc/quartermaster/display"
 sed "s/@HAT@/$hat/" "$here/packaging/image/quartermaster.txt" > "$mnt/boot/firmware/quartermaster.txt"
 install -D -m 644 "$here/packaging/image/boot_config.py" "$mnt/usr/local/lib/quartermaster-image/boot_config.py"
+install -D -m 644 "$here/packaging/image/boot_settings.py" "$mnt/usr/local/lib/quartermaster-image/boot_settings.py"
 install -D -m 644 "$here/packaging/image/quartermaster-boot-config.service" \
     "$mnt/etc/systemd/system/quartermaster-boot-config.service"
 install -D -m 644 "$here/packaging/image/50-quartermaster-wifi-scan.rules" \
@@ -354,6 +355,7 @@ check "app import as $service_user" "$(in_chroot runuser -u "$service_user" -- /
     "$version"
 check "the screen and button modules load as $service_user" "$(in_chroot runuser -u "$service_user" -- python3 -c '
 import importlib.util
+from PIL import Image
 from spidev import SpiDev
 from luma.core.interface.serial import spi
 from luma.lcd.device import st7735, st7789

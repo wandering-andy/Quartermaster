@@ -77,6 +77,50 @@ def quiet_drive(tmp_path):
     return drive
 
 
+def test_explicit_wifi_modes_and_parked_external_are_preserved(tmp_path):
+    drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS)
+    drive.guard = type("Guard", (), {"parked": {"wlan1"}})()
+    assert [a["interface"] for a in drive._unparked(drive._chosen_adapters())] == ["wlan0"]
+    for mode, expected in (("all", ["wlan1", "wlan0"]), ("external", ["wlan1"]), ("internal", ["wlan0"])):
+        drive.cfg["wifi_adapters"] = mode
+        assert [a["interface"] for a in drive._chosen_adapters()] == expected
+
+
+def test_default_wifi_mode_and_upstream_choices(tmp_path):
+    from quartermaster.system import config
+    path = tmp_path / "config.json"
+    assert config.load(path)["wifi_adapters"] == "all"
+    cfg = config.load(path)
+    cfg["wifi_adapters"] = "external"
+    config.save(cfg, path)
+    assert config.load(path)["wifi_adapters"] == "external"
+    path.write_text('{"wifi_adapters": "prefer_external"}')
+    assert config.load(path)["wifi_adapters"] == "all"
+
+
+def test_ble_ready_tracks_success_and_failure(tmp_path):
+    drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS, fleet=QuietFleet)
+    drive._ble_sink = lambda seen, last_rssi: None
+
+    class Scanner:
+        calls = 0
+
+        def scan(self):
+            self.calls += 1
+            if self.calls == 1:
+                assert not drive.ble_ready
+                return []
+            assert drive.ble_ready
+            drive._stop.set()
+            raise engine.ScanUnavailable("scan refused")
+
+    drive.ble = Scanner()
+    drive.cfg["ble_interval"] = 0
+    drive._ble_loop()
+    assert not drive.ble_ready and drive.ble_error == "scan refused"
+    assert drive.status()["ble_ready"] is False
+
+
 def test_wardrive_dedups_across_adapters_and_logs(tmp_path):
     drive = Wardrive(dict(TRACK), FakeGPS(FIX), root=tmp_path, adapters=ADAPTERS, fleet=FakeFleet,
                      clock=lambda: NOW)
@@ -277,6 +321,40 @@ def test_every_field_of_every_row_is_right_with_a_1_hz_stream_of_rmc_and_gga_in_
         drive.stop()
         assert rows_of(drive.log_path) == expected and len(expected) == 8
         assert drive.log_path.name == "quartermaster_20261129-210001.wigle.csv"
+
+
+def test_privacy_fence_excludes_wifi_and_ble_inside_but_preserves_no_fix_behavior(tmp_path):
+    gps = FakeGPS(FIX)
+    fence = {"latitude": FIX["latitude"], "longitude": FIX["longitude"], "diameter_m": 200}
+    drive = Wardrive(dict(TRACK, privacy_fence=fence), gps, root=tmp_path, adapters=ADAPTERS, fleet=QuietFleet,
+                     clock=lambda: NOW, alerts=Alerts)
+    drive.start()
+    ble = [{"address": "C4:7C:8D:11:22:01", "name": "Buds", "rssi": -60, "address_type": 0}]
+    last = {}
+    drive._wifi_sink(networks(1), ADAPTERS[0])
+    drive._ble_sink(ble, last)
+    assert drive.status()["wifi"] == drive.status()["ble"] == 0
+    assert drive.status()["privacy_fence"] == "inside"
+    assert drive.watch.wifi == drive.watch.ble == []
+    gps.fix = dict(FIX, latitude=FIX["latitude"] + 0.01)
+    drive._wifi_sink(networks(1), ADAPTERS[0])
+    drive._ble_sink(ble, last)
+    assert drive.status()["wifi"] == drive.status()["ble"] == 1
+    assert drive.status()["privacy_fence"] == "outside"
+    gps.fix = {"valid": False}
+    drive._wifi_sink(networks(2), ADAPTERS[0])
+    assert drive.status()["wifi"] == 2 and drive.skipped_no_fix == 2
+    assert drive.status()["privacy_fence"] == "unknown"
+    drive.stop()
+
+
+def test_privacy_fence_distance_uses_diameter_and_includes_boundary(tmp_path):
+    drive = quiet_drive(tmp_path)
+    drive.cfg["privacy_fence"] = {"latitude": 0.0, "longitude": 179.999, "diameter_m": 300}
+    assert drive._privacy_blocked({"valid": True, "latitude": 0, "longitude": -179.9999})
+    assert not drive._privacy_blocked({"valid": True, "latitude": 0, "longitude": -179.995})
+    assert not drive._privacy_blocked(None)
+    drive.stop()
 
 
 def test_bluetooth_heard_while_waiting_is_logged_once_heard_again_with_the_fix(tmp_path):

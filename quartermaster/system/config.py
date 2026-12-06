@@ -1,6 +1,8 @@
 """Settings: defaults, the on-disk file, and the list the Settings screen shows."""
 
+import csv
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -80,7 +82,8 @@ SECTIONS = [
     ]),
     ("GPS", [
         ("gps_source", "GPS source", [("auto", "Auto"), ("gpsd", "gpsd"), ("/dev/ttyUSB0", "USB (ttyUSB0)"),
-                                      ("/dev/ttyACM0", "USB (ttyACM0)"), ("/dev/ttyS0", "Cap / Grove"),
+                                      ("/dev/ttyACM0", "USB (ttyACM0)"), ("/dev/serial0", "Pi GPIO UART"),
+                                      ("/dev/ttyS0", "Cap / Grove"),
                                       ("off", "Off")], "Auto finds a USB, Cap LoRa or Grove GPS by itself."),
         ("gps_max_hdop", "GPS accuracy needed", [(0, "Any fix"), (10, "Fair"), (5, "Good"), (2, "Best")],
          "Rows wait until the fix is at least this good."),
@@ -146,7 +149,10 @@ NODE_SETTINGS = [
     ("biscuit_name", "Name on the Biscuit", [("pager", "Pager"), ("quartermaster", "Pager QUARTERMASTER")],
      "What a Biscuit node reports as. Pager is the tested name. The other adds QUARTERMASTER after it."),
 ]
-SETTINGS = [item for _, items in SECTIONS for item in items] + NODE_SETTINGS
+SETTINGS = [item for _, items in SECTIONS for item in items] + NODE_SETTINGS + [
+    ("epaper_rotation", "e-Paper rotation", [(0, "Normal"), (180, "Flipped")],
+     "Rotate the e-Paper status screen by 180 degrees."),
+]
 DEFAULTS = {key: choices[0][0] for key, _, choices, _ in SETTINGS if choices}
 DEFAULTS.update(min_rssi=-100, rssi_step=4, relog_meters=25, relog_seconds=30, ble_interval=1.0,
                 drive_alert_volume="medium")
@@ -168,6 +174,42 @@ _KEY = re.compile(r"[0-9a-f]{32}")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _IFACE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}")
 HELPER_SETTINGS = ("deep_scan", "direct_scan", "radio_tuning")
+
+
+def parse_privacy_fence(raw):
+    """Parse latitude, longitude and diameter in meters, or 'off'."""
+    if not isinstance(raw, str):
+        raise ValueError("expected latitude,longitude,diameter_m or off")
+    if raw.strip().lower() == "off":
+        return None
+    try:
+        latitude, longitude, diameter = (float(part.strip()) for part in raw.split(","))
+    except ValueError:
+        raise ValueError("expected latitude,longitude,diameter_m or off") from None
+    if not all(math.isfinite(value) for value in (latitude, longitude, diameter)) or \
+            not -90 <= latitude <= 90 or not -180 <= longitude <= 180 or diameter <= 0:
+        raise ValueError("invalid coordinates or diameter")
+    return {"latitude": latitude, "longitude": longitude, "diameter_m": diameter}
+
+
+def valid_privacy_fence(value):
+    if not isinstance(value, dict) or set(value) != {"latitude", "longitude", "diameter_m"}:
+        return False
+    values = (value["latitude"], value["longitude"], value["diameter_m"])
+    return all(type(item) in (float, int) and math.isfinite(item) for item in values) and \
+        -90 <= values[0] <= 90 and -180 <= values[1] <= 180 and values[2] > 0
+
+
+def parse_ignore(raw):
+    """Parse a comma-separated list of names and MAC addresses."""
+    try:
+        entries = next(csv.reader([raw], skipinitialspace=True, strict=True))
+    except (csv.Error, StopIteration, TypeError):
+        raise ValueError("invalid ignored networks list") from None
+    entries = list(dict.fromkeys(item.strip() for item in entries))
+    if not entries or any(not item or len(item) > 64 for item in entries) or len(entries) > MAX_IGNORED:
+        raise ValueError("invalid ignored networks list")
+    return entries
 
 
 def is_mac(text):
@@ -279,6 +321,11 @@ def load(path=PATH):
         cfg["config_restored"] = "backup" if data else "defaults"
     if not data:
         return cfg
+    fence = data.get("privacy_fence")
+    if fence is not None:
+        if not valid_privacy_fence(fence):
+            raise ValueError("Invalid saved privacy fence")
+        cfg["privacy_fence"] = fence
     for key, _, choices, _ in SETTINGS:
         if choices and key in data and any(data[key] == v and type(data[key]) is type(v) for v, _ in choices):
             cfg[key] = data[key]
@@ -352,7 +399,7 @@ def save(cfg, path=PATH):
     """Write the settings, keeping the last good file as config.json.bak and a damaged one as config.json.bad."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    keys = list(DEFAULTS) + list(LISTS) + ["drive_alert_sounds", "cluster_key", "country_set", "adsb_set",
+    keys = list(DEFAULTS) + list(LISTS) + ["privacy_fence", "drive_alert_sounds", "cluster_key", "country_set", "adsb_set",
                                            "wardrift_reporter", "wardrift_sequence", "jcmk_core"]
     old = _read(path)
     if old:

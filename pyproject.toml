@@ -13,6 +13,7 @@ dynamic = ["version"]
 
 [project.optional-dependencies]
 tones = ["numpy>=1.24"]
+pi-hat = ["gpiod>=2.0", "spidev>=3.6"]
 test = ["pytest", "pyflakes", "pyyaml", "numpy>=1.24"]
 
 [project.scripts]

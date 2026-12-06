@@ -2,6 +2,20 @@
 #
 #   1.44 inch HAT (128x128):  st7735-128
 #   1.3 inch HAT (240x240):   st7789-240
+#   2 inch module (320x240, no buttons):  st7789-320x240  (wire BL to BCM 24, not 18: the SX1262 LoRa HAT resets on 18)
+#
+# To start the wardrive by itself when the Pi boots, add a line:  auto_start=true
+#
+# More lines (one per line, key=value, the file wins at every boot; leave a line out to keep the device's own value):
+#   status_screen=epaper     2.13 inch e-Paper HAT, or oled for a 128x64 I2C OLED, or none (no buttons, no LCD)
+#   epaper_rotation=180      rotate the e-Paper status display; use 0 for normal orientation
+#   country=US               Wi-Fi and LoRa country, also lora=, gps_source=, adsb=, ble=, auto_upload= ...
+#   privacy_fence=40.0,-105.0,500  latitude,longitude,diameter in meters; off disables (best effort)
+#   ignore=Home,Guest,AA:BB:CC:DD:EE:FF  replace existing ignored names and MACs
+#   wifi_ssid=MyNetwork      Wi-Fi network; add wifi_password= (and wifi_hidden=yes for a hidden network)
+#   wigle_name= wigle_token= wdgwars_key= wardrift_key=     upload keys
+#   scrub=yes                blank the passwords and keys in this file after they are imported
+# Passwords and keys are plain text on this card. Anyone who has the card can read them unless scrub=yes is used.
 #
 # Put the name of your HAT after display= on the last line.
 # Then save this file and put the card back in the Pi.
