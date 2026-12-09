@@ -15,7 +15,7 @@ from quartermaster.system import hardware
 from tools import build_deb
 
 
-@pytest.mark.parametrize("profile", ["st7735-128", "st7789-240"])
+@pytest.mark.parametrize("profile", ["st7735-128", "st7789-240", "st7789-320x240"])
 def test_pi_probe_uses_usb_gps_without_probing_the_hat(profile, monkeypatch, capsys):
     monkeypatch.setattr(__main__.os, "umask", lambda _: None)
     def ports(*, cardputer):
@@ -30,7 +30,7 @@ def test_pi_probe_uses_usb_gps_without_probing_the_hat(profile, monkeypatch, cap
     assert capsys.readouterr().out.splitlines() == ["display  " + profile, "gps   /dev/ttyACM0  USB GPS"]
 
 
-@pytest.mark.parametrize("profile", ["st7735-128", "st7789-240"])
+@pytest.mark.parametrize("profile", ["st7735-128", "st7789-240", "st7789-320x240"])
 def test_handheld_entry_opens_selected_hat_and_closes_it_on_exit(profile, monkeypatch, tmp_path):
     from unittest.mock import Mock
     from quartermaster.system import config
@@ -53,7 +53,8 @@ def test_handheld_entry_opens_selected_hat_and_closes_it_on_exit(profile, monkey
 
     monkeypatch.setattr(hat, "HatDisplay", open_panel)
     monkeypatch.setenv("LG_WD", "old-gpio-directory")
-    monkeypatch.setattr(hat, "HatInput", lambda: buttons)
+    seen_buttons = []
+    monkeypatch.setattr(hat, "HatInput", lambda **kwargs: seen_buttons.append(kwargs) or buttons)
     monkeypatch.setattr(__main__.os, "umask", lambda _: None)
     monkeypatch.setattr(__main__.signal, "signal", lambda *_: None)
     monkeypatch.setattr(engine, "DEFAULT_ROOT", tmp_path)
@@ -75,6 +76,8 @@ def test_handheld_entry_opens_selected_hat_and_closes_it_on_exit(profile, monkey
     assert __main__.main(["--display", profile, "--no-splash"]) == 0
     assert len(opened_from) == 1 and not opened_from[0].exists() and Path.cwd() == original_dir
     assert os.environ["LG_WD"] == "old-gpio-directory"
+    expected = {"buttons": False} if profile == "st7789-320x240" else {}
+    assert seen_buttons == [expected]
     seen[0].run.assert_called_once_with()
     buttons.close.assert_called_once_with()
     panel.close.assert_called_once_with()

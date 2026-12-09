@@ -12,8 +12,8 @@ import threading
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="quartermaster", description="Quartermaster wardriver")
-    parser.add_argument("--display", choices=("cardputer", "st7735-128", "st7789-240"), default="cardputer",
-                        help="CardputerZero framebuffer or Waveshare 1.44-inch / 1.3-inch LCD HAT")
+    parser.add_argument("--display", choices=("cardputer", "st7735-128", "st7789-240", "st7789-320x240"),
+                        default="cardputer", help="CardputerZero framebuffer or Waveshare SPI LCD")
     parser.add_argument("--no-splash", action="store_true", help="skip the boot animation")
     parser.add_argument("--probe", action="store_true", help="print the adapters and GPS ports found, then exit")
     parser.add_argument("--version", action="store_true", help="print the version, then exit")
@@ -77,7 +77,7 @@ def main(argv=None):
                     from quartermaster.ui.hat import HatDisplay, HatInput
                     display = HatDisplay(args.display)
                     cleanup.callback(display.close)
-                    keyboard = HatInput()
+                    keyboard = HatInput(buttons=False) if args.display == "st7789-320x240" else HatInput()
             cleanup.callback(keyboard.close)
         except (OSError, ImportError) as exc:
             print("Cannot open %s display or controls: %s" % (args.display, exc), file=sys.stderr)

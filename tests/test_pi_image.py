@@ -55,6 +55,8 @@ def test_the_boot_file_knows_exactly_the_hat_profiles_the_app_accepts():
     ("display=st7735-128\r\ndisplay=\"st7789-240\"\r\n", "st7789-240"),
     ("Display=1.44\n", "st7735-128"),
     ("display='1.3in'\n", "st7789-240"),
+    ("display=2in\n", "st7789-320x240"),
+    ("320\n", "st7789-320x240"),
     ("# nothing chosen\nbrightness=3\n", None),
     ("display=st7735-128\nst7789-240\n", "st7789-240"),
     ("  ST7735-128  \n", "st7735-128"),
@@ -893,7 +895,7 @@ def test_the_imager_list_refuses_duplicates_and_writes_json(tmp_path, capsys):
     with pytest.raises(ValueError, match="no image"):
         imager_os_list.os_list([], "o/r", "pi-v1.2.8")
     paths = []
-    for hat in boot_config.PROFILES:
+    for hat in boot_config.IMAGE_PROFILES:
         paths.append(tmp_path / (hat + ".json"))
         paths[-1].write_text(json.dumps(meta(hat)))
     assert imager_os_list.main(["--repo", "o/r", "--tag", "pi-v1.2.8", *map(str, paths)]) == 0
@@ -907,7 +909,7 @@ def test_the_imager_list_refuses_duplicates_and_writes_json(tmp_path, capsys):
 
 
 def test_each_image_is_named_after_its_waveshare_hat(tmp_path, capsys):
-    names = [imager_os_list.image_name(hat, "1.2.9") for hat in boot_config.PROFILES]
+    names = [imager_os_list.image_name(hat, "1.2.9") for hat in boot_config.IMAGE_PROFILES]
     assert names == ["quartermaster-pi-1.2.9-waveshare-1.44inch-lcd-hat", "quartermaster-pi-1.2.9-waveshare-1.3inch-lcd-hat"]
     for hat, version in (("hdmi", "1.2.9"), ("st7735-128", ""), ("st7735-128", "1.2.9 x"), ("st7735-128", "../1")):
         with pytest.raises(ValueError):
@@ -1010,7 +1012,7 @@ def test_the_image_workflow_builds_both_hats_on_tags_monthly_and_on_request():
                                        "cancel-in-progress": False}
     image = workflow["jobs"]["image"]
     assert image["needs"] == "release" and image["runs-on"] == "ubuntu-24.04"
-    assert tuple(image["strategy"]["matrix"]["hat"]) == boot_config.PROFILES
+    assert tuple(image["strategy"]["matrix"]["hat"]) == boot_config.IMAGE_PROFILES
     steps = "\n".join(step.get("run", "") for step in image["steps"])
     assert 'sudo tools/build_image.sh --hat "$HAT" --deb "$DEB"' in steps
     assert "2147483648" in steps and "qemu-user-static" in steps
@@ -1120,7 +1122,7 @@ def test_no_image_is_published_before_it_started_in_an_emulated_pi():
     assert boot["needs"] == ["release", "image"] and "boot" in jobs["publish"]["needs"]
     assert boot["runs-on"] == "ubuntu-24.04" and 60 <= boot["timeout-minutes"] <= 150
     rows = boot["strategy"]["matrix"]["include"]
-    assert tuple(row["hat"] for row in rows) == boot_config.PROFILES
+    assert tuple(row["hat"] for row in rows) == boot_config.IMAGE_PROFILES
     assert sorted(row["options"] for row in rows) == ["", "--imager"]
     assert boot["env"]["HAT"] == "${{ matrix.hat }}" and boot["env"]["OPTIONS"] == "${{ matrix.options }}"
     steps = {step.get("name"): step.get("run", "") for step in boot["steps"]}
@@ -1208,7 +1210,7 @@ def test_a_pi_release_is_only_made_or_reused_for_the_commit_that_was_tested(
         assert notes.read_text() == pi_release_notes.notes("owner/repo", "pi-v9.9.9", head)
         assert "/%s/docs/screens/diy/240/aircraft.png' width='200'" % head in notes.read_text()
         assert "The images are added to this release shortly after it is published." in notes.read_text()
-        for hat in boot_config.PROFILES:
+        for hat in boot_config.IMAGE_PROFILES:
             assert "`%s.img.xz`" % imager_os_list.image_name(hat, "9.9.9") in notes.read_text(), hat
 
 

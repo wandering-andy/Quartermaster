@@ -22,7 +22,8 @@ def panel_drivers(monkeypatch):
             def __init__(self, *args, **kwargs):
                 hooks.append(lambda: self.cleanup())
                 panel = calls(*args, **kwargs)
-                self.size, self.display, self.backlight = panel.size, panel.display, panel.backlight
+                self.size = (320, 240) if kwargs.get("rotate") == 1 else panel.size
+                self.display, self.backlight = panel.display, panel.backlight
 
             def cleanup(self):
                 pytest.fail("Luma tried to access the released display at interpreter shutdown")
@@ -39,24 +40,29 @@ def panel_drivers(monkeypatch):
     return gpio, bus, serial, small, large, hooks
 
 
-@pytest.mark.parametrize("profile,side", [("st7735-128", 128), ("st7789-240", 240)])
-def test_waveshare_uses_its_native_frame_and_only_releases_display_pins(panel_drivers, profile, side):
+@pytest.mark.parametrize("profile,size", [("st7735-128", (128, 128)), ("st7789-240", (240, 240)),
+                                          ("st7789-320x240", (320, 240))])
+def test_waveshare_uses_its_native_frame_and_only_releases_display_pins(panel_drivers, profile, size):
     gpio, bus, serial, small, large, hooks = panel_drivers
     display = hat.HatDisplay(profile)
     assert display.profile == profile
-    assert (display.width, display.height) == (side, side)
+    assert (display.width, display.height) == size
     spi_pins = serial.call_args.kwargs
     assert [spi_pins[k] for k in ("port", "device", "gpio_DC", "gpio_RST")] == [0, 0, 25, 27]
-    driver = small if side == 128 else large
+    driver = small if size == (128, 128) else large
     options = driver.call_args.kwargs
     assert options["gpio_LIGHT"] == 24 and options["active_low"] is False
-    if side == 128:
+    if size == (128, 128):
         assert (options["h_offset"], options["v_offset"], options["bgr"]) == (1, 2, True)
-    frame = Image.new("RGB", (side, side), "red")
+    elif size == (320, 240):
+        assert (options["width"], options["height"], options["rotate"]) == (240, 320, 1)
+    frame = Image.new("RGB", size, "red")
     display.show(frame)
-    driver.return_value.display.assert_called_once_with(frame)
-    with pytest.raises(ValueError):
-        display.show(Image.new("RGB", (320, 170)))
+    shown = driver.return_value.display.call_args.args[0]
+    assert shown.size == size
+    if size != (320, 240):
+        with pytest.raises(ValueError):
+            display.show(Image.new("RGB", (320, 170)))
     display.close()
     display.close()
     hooks[0]()
@@ -84,12 +90,13 @@ def test_failed_controller_cannot_touch_released_pins_at_shutdown(panel_drivers)
     gpio.cleanup.assert_called_once_with([25, 27, 24])
 
 
-@pytest.mark.parametrize("profile,side", [("st7735-128", 128), ("st7789-240", 240)])
-def test_a_frame_the_panel_shows_already_is_not_sent_again(panel_drivers, profile, side):
+@pytest.mark.parametrize("profile,size", [("st7735-128", (128, 128)), ("st7789-240", (240, 240)),
+                                          ("st7789-320x240", (320, 240))])
+def test_a_frame_the_panel_shows_already_is_not_sent_again(panel_drivers, profile, size):
     _, _, _, small, large, _ = panel_drivers
-    panel = (small if side == 128 else large).return_value
+    panel = (small if size == (128, 128) else large).return_value
     display = hat.HatDisplay(profile)
-    red, blue = Image.new("RGB", (side, side), "red"), Image.new("RGB", (side, side), "blue")
+    red, blue = Image.new("RGB", size, "red"), Image.new("RGB", size, "blue")
     display.show(red)
     display.show(red.copy())
     display.show(red.convert("RGBA"))
@@ -104,6 +111,16 @@ def test_a_frame_the_panel_shows_already_is_not_sent_again(panel_drivers, profil
     display.show(red)
     display.show(blue)
     assert panel.display.call_count == 6
+    display.close()
+
+
+def test_wide_profile_centres_the_320x170_app_frame(panel_drivers):
+    _, _, _, _, large, _ = panel_drivers
+    display = hat.HatDisplay("st7789-320x240")
+    app_frame = Image.new("RGB", (320, 170), "red")
+    display.show(app_frame)
+    shown = large.return_value.display.call_args.args[0]
+    assert shown.size == (320, 240)
     display.close()
 
 
@@ -155,3 +172,20 @@ def test_hat_buttons_share_input_with_a_usb_keyboard(monkeypatch):
     keyboard.close.assert_called_once()
     for pin in pins.values():
         pin.close.assert_called_once()
+
+
+def test_hat_input_can_run_without_gpio_buttons(monkeypatch):
+    keyboard = Mock()
+    monkeypatch.setattr(hat, "EvdevInput", lambda: keyboard)
+    read, write = socket.socketpair()
+    with read, write:
+        keyboard.devices = {read: False}
+        keyboard.poll.side_effect = lambda _: [Key(read.recv(1).decode())]
+        inputs = hat.HatInput(buttons=False)
+        try:
+            write.sendall(b"A")
+            assert inputs.poll(0) == ["A"]
+            inputs.flush()
+        finally:
+            inputs.close()
+    keyboard.close.assert_called_once()
