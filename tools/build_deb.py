@@ -66,7 +66,11 @@ def pi_layout(stage):
     launcher.parent.mkdir(parents=True)
     launcher.write_text('#!/bin/sh\nset -e\n'
                         'IFS= read -r display < /etc/quartermaster/display || [ -n "$display" ]\n'
-                        'cd /usr/lib/quartermaster/app\nexec /usr/bin/python3 -m quartermaster --display "$display" "$@"\n')
+                        'cd /usr/lib/quartermaster/app\n'
+                        'if [ "$#" -eq 0 ] && [ -r /etc/quartermaster/settings ]; then\n'
+                        '  /usr/bin/python3 -m quartermaster --apply-settings /etc/quartermaster/settings || true\n'
+                        'fi\n'
+                        'exec /usr/bin/python3 -m quartermaster --display "$display" "$@"\n')
     launcher.chmod(0o755)
     profile = stage / "etc/quartermaster/display"
     profile.parent.mkdir(parents=True)

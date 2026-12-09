@@ -30,6 +30,37 @@ def test_pi_probe_uses_usb_gps_without_probing_the_hat(profile, monkeypatch, cap
     assert capsys.readouterr().out.splitlines() == ["display  " + profile, "gps   /dev/ttyACM0  USB GPS"]
 
 
+def test_apply_settings_flag_reports_accepted_and_rejected_keys(monkeypatch, capsys):
+    from quartermaster.online import bootconf
+
+    monkeypatch.setattr(__main__.os, "umask", lambda _: None)
+    monkeypatch.setattr(bootconf, "apply", lambda _: (["ble"], ["bad is not a setting"]))
+    assert __main__.main(["--apply-settings", "/tmp/settings.json"]) == 0
+    captured = capsys.readouterr()
+    assert "quartermaster.txt: bad is not a setting" in captured.err
+    assert captured.out.strip() == "quartermaster.txt applied: ble"
+
+
+def test_bootconf_applies_valid_scalar_settings_and_upload_keys(tmp_path, monkeypatch):
+    from quartermaster.online import bootconf
+    from quartermaster.online import accounts
+    from quartermaster.system import config
+
+    cfg_path, acc_path = tmp_path / "config.json", tmp_path / "accounts.json"
+    monkeypatch.setattr(config, "PATH", cfg_path)
+    monkeypatch.setattr(accounts, "PATH", acc_path)
+    payload = tmp_path / "settings.json"
+    payload.write_text('{"settings":{"ble":"off","wifi_adapters":"external","ignore":"Home"},'
+                       '"accounts":{"wigle_name":"AID1","wigle_token":"tok12345"}}')
+    applied, problems = bootconf.apply(payload)
+    cfg = config.load(cfg_path)
+    saved = accounts.load(acc_path)
+    assert {"ble", "wifi_adapters", "wigle_name", "wigle_token"} <= set(applied)
+    assert any("ignore is not a setting" in line for line in problems)
+    assert cfg["ble"] is False and cfg["wifi_adapters"] == "external"
+    assert saved["wigle_name"] == "AID1" and saved["wigle_token"] == "tok12345"
+
+
 @pytest.mark.parametrize("profile", ["st7735-128", "st7789-240"])
 def test_handheld_entry_opens_selected_hat_and_closes_it_on_exit(profile, monkeypatch, tmp_path):
     from unittest.mock import Mock
@@ -156,6 +187,28 @@ def test_the_launcher_reads_the_display_setting_with_or_without_a_line_end(tmp_p
         script = script.replace(path, str(ours))
     run = subprocess.run(["sh", "-c", script, "quartermaster", "--no-splash"], capture_output=True, text=True)
     assert (run.returncode, run.stdout) == (0, "-m quartermaster --display st7789-240 --no-splash\n"), run
+
+
+def test_the_launcher_applies_boot_settings_before_default_start(tmp_path):
+    build_deb.pi_layout(tmp_path / "stage")
+    script = (tmp_path / "stage/usr/bin/quartermaster").read_text()
+    (tmp_path / "display").write_text("st7735-128\n")
+    (tmp_path / "settings").write_text('{"settings":{"ble":"off"}}\n')
+    python = tmp_path / "python3"
+    python.write_text('#!/bin/sh\necho "$@"\n')
+    python.chmod(0o755)
+    for path, ours in (("/etc/quartermaster/display", tmp_path / "display"),
+                       ("/etc/quartermaster/settings", tmp_path / "settings"),
+                       ("/usr/lib/quartermaster/app", tmp_path),
+                       ("/usr/bin/python3", python)):
+        assert path in script
+        script = script.replace(path, str(ours))
+    run = subprocess.run(["sh", "-c", script, "quartermaster"], capture_output=True, text=True)
+    assert run.returncode == 0
+    assert run.stdout.splitlines() == [
+        "-m quartermaster --apply-settings %s" % (tmp_path / "settings"),
+        "-m quartermaster --display st7735-128",
+    ]
 
 
 def maintainer_script(tmp_path, name, app_dir, *args):

@@ -14,6 +14,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="quartermaster", description="Quartermaster wardriver")
     parser.add_argument("--display", choices=("cardputer", "st7735-128", "st7789-240"), default="cardputer",
                         help="CardputerZero framebuffer or Waveshare 1.44-inch / 1.3-inch LCD HAT")
+    parser.add_argument("--apply-settings", metavar="FILE", help=argparse.SUPPRESS)
     parser.add_argument("--no-splash", action="store_true", help="skip the boot animation")
     parser.add_argument("--probe", action="store_true", help="print the adapters and GPS ports found, then exit")
     parser.add_argument("--version", action="store_true", help="print the version, then exit")
@@ -29,6 +30,14 @@ def main(argv=None):
     from quartermaster.system import config
     if args.version:
         print(__version__)
+        return 0
+    if args.apply_settings:
+        from quartermaster.online import bootconf
+
+        applied, problems = bootconf.apply(args.apply_settings)
+        for problem in problems:
+            print("quartermaster.txt: %s" % problem, file=sys.stderr)
+        print("quartermaster.txt applied: %s" % (", ".join(applied) or "nothing"))
         return 0
     cardputer = args.display == "cardputer"
     if args.probe:

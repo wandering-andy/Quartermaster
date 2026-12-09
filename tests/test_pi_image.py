@@ -28,6 +28,7 @@ def load_image_module(name):
 
 
 boot_config = load_image_module("boot_config")
+boot_settings = load_image_module("boot_settings")
 first_login = load_image_module("first_login")
 SERVICE_USER = re.search(r"^service_user=(\S+)$", SCRIPT.read_text(), re.M).group(1)
 
@@ -119,6 +120,31 @@ def test_the_boot_config_unit_runs_before_the_app_and_points_at_the_installed_sc
     assert unit["ExecStart"] == ["/usr/bin/python3 -I " + installed]
     assert '"$mnt%s"' % installed in script
     assert '"$mnt/etc/systemd/system/quartermaster-boot-config.service"' in script
+
+
+def test_boot_settings_parse_keeps_secrets_exactly_and_ignores_comments():
+    found = boot_settings.parse("wifi_password= plain # keep\nwigle_token='abc123'\n# comment\ncountry=us # note\n")
+    assert found["wifi_password"] == "plain # keep"
+    assert found["wigle_token"] == "abc123"
+    assert found["country"] == "us"
+
+
+def test_boot_settings_hands_over_settings_and_upload_keys_as_private_file(tmp_path):
+    pairs = boot_settings.parse("country=US\nble=off\nwigle_name=AID1\nwigle_token=tok12345\n")
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    me = boot_settings.pwd.getpwuid(os.getuid())
+    message = boot_settings.apply_settings(pairs, str(etc), me)
+    payload = json.loads((etc / "settings").read_text())
+    assert "2 setting(s) and 2 upload key(s)" in message
+    assert payload == {"settings": {"country": "US", "ble": "off"},
+                       "accounts": {"wigle_name": "AID1", "wigle_token": "tok12345"}}
+    assert (etc / "settings").stat().st_mode & 0o777 == 0o600
+
+
+def test_the_boot_config_script_calls_the_settings_step_and_the_image_installs_it():
+    assert "import boot_settings" in (IMAGE / "boot_config.py").read_text()
+    assert '"$mnt/usr/local/lib/quartermaster-image/boot_settings.py"' in SCRIPT.read_text()
 
 
 def test_the_polkit_rule_only_lets_the_service_user_request_wifi_scans():
