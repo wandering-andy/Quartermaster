@@ -3,7 +3,7 @@ import struct
 
 import pytest
 
-from quartermaster.alerts import recon
+from quartermaster.alerts import drive_watch, recon
 from quartermaster.modes.engine import Wardrive
 from quartermaster.modes.recon_engine import Recon
 from quartermaster.system import ownership
@@ -38,7 +38,7 @@ def test_classifier_grades_the_known_families():
     assert recon.classify_wifi("00:25:DF:11:22:33", "")["category"] == "axon"
     assert recon.classify_wifi("B4:1E:52:00:00:01", "Flock-1A2B")["category"] == "flock"
     ring = recon.classify_wifi("00:B4:63:00:00:01", "Ring Setup 1f")
-    assert ring["category"] == "ring" and ring["confidence"] == recon.MEDIUM
+    assert ring["category"] == "ring" and ring["confidence"] == recon.STRONG
     assert recon.classify_wifi("AA:BB:CC:00:00:01", "My Home WiFi")["category"] is None
     # A locally administered (randomised) address never supplies vendor evidence.
     assert recon.classify_wifi("02:25:DF:11:22:33", "")["category"] is None
@@ -82,7 +82,7 @@ def test_recon_flags_alerts_and_logs_only_flagged_devices(tmp_path):
     r.stop()
     lines = [json.loads(line) for line in r.log_path.read_text().splitlines()]
     assert {line["address"] for line in lines} == {"00:25:DF:11:22:33", "11:22:33:44:55:66"}
-    assert lines[0]["confidence"] == "medium" and lines[0]["receiver"]["latitude"] == FIX["latitude"]
+    assert lines[0]["confidence"] == "high" and lines[0]["receiver"]["latitude"] == FIX["latitude"]
     assert r.log_path.stat().st_mode & 0o777 == 0o600 and r.log_path.parent.name == "recon"
 
 
@@ -130,11 +130,34 @@ def test_recon_alert_sounds_follow_the_saved_choices_from_the_home_screen(tmp_pa
         assert len(app.recon.alerts) == 8
         assert player.play.call_args_list == [call("caw", "low", kind="recon-flock"),
                                              call("siren", "low", kind="recon-axon"),
-                                             call("beep", "low", kind="recon"),
+                                             call("blip", "low", kind="recon-ring"),
                                              call("chirp", "low", kind="recon-flock"),
                                              call("oolala", "low", kind="recon-adult")]
     finally:
         app.stop_recon()
+
+
+def test_recon_makes_its_tones_ahead_when_it_starts(tmp_path):
+    from unittest.mock import Mock
+    from quartermaster.modes.recon_engine import AlertSound
+
+    player = Mock()
+    sound = AlertSound(player)
+    sound.prepare({"drive_alert_volume": "low", "drive_alert_sounds": {"drone": "hilo"}, "drive_alert_mute": ["ring"]})
+    wanted = player.prepare.call_args[0][0]
+    assert ("beep", "low") in wanted and ("hilo", "low") in wanted and ("caw", "low") in wanted
+    assert len(wanted) == len(drive_watch.DEFAULT_TONES)            # every kind but the muted one, and the beep
+    player.reset_mock()
+    sound.prepare({"recon_sound": False})
+    sound.prepare({"drive_alert_volume": "off"})
+    assert not player.prepare.called
+    r = Recon({"drive_alert_volume": "low"}, FakeGPS(FIX), root=tmp_path, ble=NoBle(), fleet=QuietFleet, sound=sound,
+              clock=lambda: NOW)
+    r.start()
+    try:
+        assert player.prepare.call_count == 1
+    finally:
+        r.stop()
 
 
 def test_recon_notices_a_device_that_travels_with_you(tmp_path):

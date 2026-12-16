@@ -10,7 +10,7 @@ from quartermaster.ui.gfx import (AMBER, BAND_COLOR, BG, CONTENT_BOTTOM, CYAN, F
                                   MUTED, SURFACE, TEXT, W, font)
 from quartermaster.ui.screens.base import TOP, Screen, plural
 from quartermaster.ui.screens.nodes import board_name, channels_text, default_name, link_text, old_firmware
-from quartermaster.ui.screens.wardrive import gps_help, gps_text
+from quartermaster.ui.screens.wardrive import gps_help, gps_text, quiet_usb_estimate
 
 
 class Hardware(Screen):
@@ -80,9 +80,11 @@ class Hardware(Screen):
             cards.append(card)
         cards.extend(self.power_cards(app, guard))
         known = app.nodes.known()
+        blocks = getattr(app.hw, "gh0st_bt_blocks", None)
         if not app.hw.adapters and not any(node["connected"] for node in known):
             cards.append({"tag": "WIFI", "color": AMBER, "title": "No Wi-Fi adapter found",
-                          "detail": "Bluetooth still scans. Plug in a USB adapter any time."})
+                          "detail": "Plug in a USB Wi-Fi adapter any time." if blocks is not None else
+                                    "Bluetooth still scans. Plug in a USB adapter any time."})
         cards.extend(self.node_card(node) for node in known)
         for node in app.nodes.found():
             cards.append({"tag": "NEW", "color": GOLD, "title": "New node found  " + default_name(node),
@@ -105,14 +107,39 @@ class Hardware(Screen):
                       "right": "HDOP %.1f" % fix["hdop"] if fix.get("valid") and isinstance(
                           fix.get("hdop"), (int, float)) else ""})
         for radio in app.hw.bluetooth or [None]:
-            if radio is None:
+            if blocks is not None:
+                cards.append(self.gh0st_bluetooth_card(radio, app.cfg, blocks))
+            elif radio is None:
                 cards.append({"tag": "BT", "color": AMBER, "title": "No Bluetooth adapter found",
                               "detail": "Bluetooth devices cannot be logged."})
             else:
                 cards.append({"tag": "BT", "color": CYAN, "title": "%s  %s" % (radio["name"], radio["label"]),
-                              "detail": "Scans Bluetooth LE and classic" if app.cfg.get("ble", True)
+                              "detail": "Bluetooth scanning is enabled" if app.cfg.get("ble", True)
                               else "Bluetooth scan is off in Settings"})
         return cards
+
+    @staticmethod
+    def gh0st_bluetooth_card(radio, cfg, blocks):
+        """Distinguish the app preference from Gh0st OS radio blocks without changing either."""
+        if radio is None:
+            return {"tag": "BT", "title": "No Bluetooth adapter found", "color": AMBER,
+                    "detail": "Check Gh0st OS > Settings > Bluetooth"}
+        name, external = radio["name"], radio["external"]
+        source = cfg.get("ble_source", "auto")
+        card = {"tag": "BT", "title": "%s  %s" % (name, radio["label"]), "color": MUTED}
+        if not cfg.get("ble", True):
+            card["detail"] = "Bluetooth scan is off in Quartermaster"
+        elif source == "external" and not external:
+            card["detail"] = "Not selected. Bluetooth radio is USB only"
+        elif source == "internal" and external:
+            card["detail"] = "Not selected. Bluetooth radio is Built-in only"
+        elif name in blocks:
+            detail = ("Bluetooth blocked by hardware" if blocks[name] == "hard"
+                      else "Off in Gh0st OS. Check Settings > Bluetooth")
+            card.update(color=AMBER, detail_color=AMBER, detail=detail)
+        else:
+            card.update(color=CYAN, detail="Enabled in Quartermaster settings")
+        return card
 
     @staticmethod
     def power_cards(app, guard):
@@ -121,8 +148,13 @@ class Hardware(Screen):
         if guard.get("line"):
             cards.append({"tag": "USB", "color": MUTED, "title": guard["line"],
                           "detail": "Estimate. Listening adapters draw less."})
-        for title, detail, problem in powerguard.load_cards(guard.get("load") or getattr(app.hw, "power", None),
-                                                            diy=bool(getattr(app, "square", None))):
+        load = guard.get("load") or getattr(app.hw, "power", None)
+        rows = powerguard.load_cards(load, diy=bool(getattr(app, "square", None)))
+        if rows and quiet_usb_estimate(app, load):
+            # The first row is the total estimate. Keep each hub's separate warning below it.
+            rows[0] = ("Estimated USB load {:,} mA".format(load["ma"]),
+                       "Above the 1,000 mA guide. Warning above 1,500 mA.", False)
+        for title, detail, problem in rows:
             card = {"tag": "PWR", "color": AMBER if problem else MUTED, "title": title, "detail": detail}
             if problem:
                 card.update(edge=AMBER, detail_color=AMBER)
@@ -277,7 +309,9 @@ class Hardware(Screen):
         if live is None and not cap.found and on is not True:
             return None
         country = app.cfg.get("country", "US")
-        card = {"tag": "LORA", "color": GOLD, "title": "Cap LoRa-1262 for mesh nodes",
+        title = "%s for mesh nodes" % cap.label if getattr(cap, "kind", "cap") == "stick" else \
+            "Cap LoRa-1262 for mesh nodes"
+        card = {"tag": "LORA", "color": GOLD, "title": title,
                 "right": sx1262.region_name(country)}
         if on is False:
             return dict(card, color=FAINT, detail=mesh.WORDS[sx1262.OFF], detail_color=FAINT, right="")
@@ -393,6 +427,9 @@ def sky_ready(app):
         return False, "No RTL-SDR stick is plugged in"
     if use == adsb.BUSY:
         return False, adsb.WORDS[adsb.BUSY]
+    if getattr(getattr(app, "sticks", None), "holder", ""):
+        # A check of the stick ends with its screen, and the stick rests for a moment before the next reader.
+        return False, "One moment. The stick is still being let go"
     if "rtl_adsb" not in os.path.basename(getattr(app.hw, "decoder", "") or ""):
         return False, adsb.WORDS[adsb.NO_TOOLS]
     return True, ""

@@ -1,4 +1,4 @@
-"""Uploads and the upload keys, typed on the device or pasted from a phone."""
+"""The upload sites of Logs and the upload keys, typed on the device or pasted from a phone."""
 
 import time
 
@@ -15,42 +15,67 @@ def test_line(app, service):
     state, detail = app.tests.get(service, ("", ""))
     if not state:
         return None
+    if not app.square and detail == uploads.CERTIFICATE_DATE:
+        return "Certificate date error. Press I to check the clock.", AMBER
     color = {"busy": MUTED, uploads.DONE: GREEN, uploads.AUTH: RED}.get(state, AMBER)
     return detail, color
 
 
+def headline(status, now, send="Press OK to send"):
+    """Where the uploads stand, in one line: (text, color). send says how waiting logs are sent by hand."""
+    if status["current"]:
+        name, service = status["current"]
+        return "Sending %s to %s" % (name[14:29], accounts.SERVICE_NAMES[service]), GOLD
+    if not status["keys"]:
+        return "Add a key to start uploading", AMBER
+    if not status["files"]:
+        return "No finished logs yet", MUTED
+    if status["waiting"]:
+        if any(info.get("clock_check") for info in status["services"].values()):
+            return "Check date/time for secure uploads", AMBER
+        if status["next_try"]:
+            wait = clock(max(0, status["next_try"] - now))[3:]
+            return "%s waiting. Next try in %s" % (plural(status["waiting"], "upload"), wait), AMBER
+        if not status["auto"] and send:
+            return "%s waiting. %s" % (plural(status["waiting"], "upload"), send), AMBER
+        return "%s waiting" % plural(status["waiting"], "upload"), AMBER
+    refused = sum(info["refused"] for info in status["services"].values())
+    if refused:
+        return "%s refused. Open the log to see why" % plural(refused, "upload"), RED
+    return "Every log has been sent", GREEN
+
+
+def upload_line(c, app, status, send="Press OK to send"):
+    """The line over Logs and over its upload sites: where the uploads stand, and whether they go by themselves."""
+    text, color = headline(status, app.uploader.clock(), send)
+    c.text((8, TOP - 2), text, font("bold", 10), color, width=W - 100)
+    if not app.square and status["waiting"] and not status["current"] and any(
+            site.get("clock_check") for site in status["services"].values()):
+        c.text_right(W - 8, TOP - 1, "I  Clock", font("bold", 9), GOLD)
+    else:
+        c.text_right(W - 8, TOP - 1, "Automatic" if status["auto"] else "Manual", font("ui", 9), MUTED)
+
+
+def open_clock(key, app):
+    if key != "I" or app.square:
+        return False
+    from quartermaster.ui.screens.system_clock import SystemClock
+    app.push(SystemClock())
+    return True
+
+
 class Uploads(Screen):
-    title = "UPLOADS"
+    """The upload sites of Logs: the key of each, what it has taken and what it said last."""
+
+    title = "UPLOAD SITES"
+    headline = staticmethod(headline)
 
     def hints(self, app):
         return [("OK", "Upload now"), ("T", "Test keys"), ("K", "Keys"), ("Esc", "Back")]
 
-    @staticmethod
-    def headline(status, now):
-        if status["current"]:
-            name, service = status["current"]
-            return "Sending %s to %s" % (name[14:29], accounts.SERVICE_NAMES[service]), GOLD
-        if not status["keys"]:
-            return "Add a key to start uploading", AMBER
-        if not status["files"]:
-            return "No finished logs yet", MUTED
-        if status["waiting"]:
-            if status["next_try"]:
-                wait = clock(max(0, status["next_try"] - now))[3:]
-                return "%s waiting. Next try in %s" % (plural(status["waiting"], "upload"), wait), AMBER
-            if not status["auto"]:
-                return "%s waiting. Press OK to send" % plural(status["waiting"], "upload"), AMBER
-            return "%s waiting" % plural(status["waiting"], "upload"), AMBER
-        refused = sum(info["refused"] for info in status["services"].values())
-        if refused:
-            return "%s refused. Open the log to see why" % plural(refused, "upload"), RED
-        return "Every log has been sent", GREEN
-
     def render(self, c, app):
         status = app.upload_status()
-        text, color = self.headline(status, app.uploader.clock())
-        c.text((8, TOP - 2), text, font("bold", 10), color, width=W - 100)
-        c.text_right(W - 8, TOP - 1, "Automatic" if status["auto"] else "Manual", font("ui", 9), MUTED)
+        upload_line(c, app, status)
         for i, service in enumerate(uploads.SERVICES):
             info = status["services"][service]
             y = TOP + 14 + i * 38
@@ -73,16 +98,18 @@ class Uploads(Screen):
             if line is None:
                 line = (info["last"], MUTED) if info["last"] else \
                     (("Ready", FAINT) if info["configured"] else
-                     ("Press K3 and choose Keys" if app.square else "Press K to add your key", FAINT))
+                     ("Hold K3 and choose Keys" if app.square else "Press K to add your key", FAINT))
             c.text_right(W - 10, y + 18, c.fit(line[0], W - 30 - x, font("ui", 8)), font("ui", 8), line[1])
 
     def handle(self, key, app):
+        if open_clock(key, app):
+            return True
         if key == "ENTER":
             app.upload_now()
         elif key == "T":
             ready = accounts.ready(app.accounts())
             if not ready:
-                app.toast("Add a key first: K3, then Keys" if app.square else "Add a key first: press K", AMBER)
+                app.toast("Add a key first: hold K3, then Keys" if app.square else "Add a key first: press K", AMBER)
             for service in ready:
                 app.test_key(service)
         elif key == "K":
@@ -135,12 +162,14 @@ class Keys(Screen, ListMixin):
             field, _, where = accounts.FIELDS[self.index - 1]
             lines = [("Find it at " + where, MUTED)]
             line = test_line(app, FIELD_SERVICE[field])
-            lines.append(line or ("Press K3 and choose Test to check that the key works." if app.square
+            lines.append(line or ("Hold K3 and choose Test to check that the key works." if app.square
                                   else "Press T to check that the key works.", FAINT))
         for i, (text, color) in enumerate(lines):
             c.text((10, y + 5 + i * 13), text, font("ui", 9), color, width=W - 20)
 
     def handle(self, key, app):
+        if open_clock(key, app):
+            return True
         if self.move(key, len(accounts.FIELDS) + 1, self.VISIBLE):
             return True
         if self.index == 0:
@@ -198,10 +227,10 @@ class PhoneSetup(Screen):
             return empty_state(c, "phone", "Setup page unavailable", self.error)
         if self.server is None or not self.addresses:
             return empty_state(c, "phone", "Not on a network",
-                               "Join a network first. Log in to the Pi and run sudo nmtui. This screen updates by "
-                               "itself. You can also type keys with the on-screen keyboard." if app.square else
-                               "Join Wi-Fi in the CardputerZero settings first. This screen updates by itself. "
-                               "You can also type keys on the Cardputer.")
+                               "Join a network first in Settings > Home Wi-Fi. This screen updates by itself. You "
+                               "can also type keys with the on-screen keyboard." if app.square else
+                               "Join Wi-Fi first in Settings > Home Wi-Fi. This screen updates by itself. You can "
+                               "also type keys on the Cardputer.")
         url = "http://%s:%d" % (self.addresses[0], self.server.port)
         link = "%s/#%s" % (url, self.server.pin)
         if self.code[0] != link:

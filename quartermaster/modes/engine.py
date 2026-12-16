@@ -2,6 +2,7 @@
 
 from collections import deque
 import csv
+import errno
 import functools
 import os
 from pathlib import Path
@@ -38,12 +39,19 @@ UPKEEP_SECONDS = 4.0
 # A save that takes long is made less often, so that saving takes no more than 1/LOW_BATTERY_SHARE of the time.
 LOW_BATTERY_SECONDS = 20.0
 LOW_BATTERY_SHARE = 20
+# How long after a node last reported Bluetooth it still counts as hearing Bluetooth for the drive. A node tells
+# again of a device it keeps hearing every 30 seconds, so this has to be well over that.
+NODE_BLE_SECONDS = 60.0
 # Devices kept in memory: about 1.1 KB each with full tracks and 1.4 KB with closest + furthest, so about 40 MB at
 # either cap. The CardputerZero has only about 80 MB free while Quartermaster runs.
 MAX_TRACKED = 35_000
 MAX_TRACKED_EXTREMES = 25_000
 DEFAULT_ROOT = Path(os.environ.get("QUARTERMASTER_HOME", str(Path.home() / "quartermaster")))
 BANDS = {"2.4": {"2.4"}, "5": {"5"}, "6": {"6"}, "5+6": {"5", "6"}}
+# What a LoRa wardrive switches off, in its own copy of the settings: everything but the LoRa cap and the GPS.
+MESH_UNSAVED = "Cannot write the mesh log"
+LORA_ONLY = {"ble": False, "adsb": False, "power_guard": False, "deep_scan": False, "direct_scan": False,
+             "radio_tuning": False}
 SUMMARY_COLUMNS = ("MAC", "Type", "Name", "Security", "Channel", "FrequencyMHz", "Band", "FirstSeen", "LastSeen",
                    "Sightings", "LogRows", "StrongestRSSI", "StrongestLatitude", "StrongestLongitude",
                    "StrongestTime", "WeakestRSSI", "WeakestLatitude", "WeakestLongitude", "WeakestTime")
@@ -162,8 +170,13 @@ def _record(device):
 class Wardrive:
     def __init__(self, cfg, gps, root=DEFAULT_ROOT, adapters=None, ble=None, fleet=WifiFleet, clock=time.time,
                  nodes=None, receiver=adsb.Receiver, sdr=None, cap=None, listener=mesh.Listener, alerts=DriveWatch,
-                 player=None, deep=deepscan.DeepScan, guard=powerguard.PowerGuard, *, display_profile="cardputer"):
+                 player=None, deep=deepscan.DeepScan, guard=powerguard.PowerGuard, *, display_profile="cardputer",
+                 lora_only=False):
         self.cfg = dict(cfg)
+        # A LoRa wardrive logs mesh nodes alone: no Wi-Fi, Bluetooth, node or aircraft radio is started for it.
+        self.lora_only = bool(lora_only)
+        if self.lora_only:
+            self.cfg.update(LORA_ONLY)
         self.display_profile = display_profile
         self.guard_class, self.guard = guard, None
         self._scanning = []
@@ -175,6 +188,7 @@ class Wardrive:
         self.sdr = sdr
         self.cap, self.listener = cap, listener
         self.mesh = None
+        self.mesh_own = frozenset()     # this device's own mesh nodes, which are not nodes heard
         self.mesh_path = None
         self.nodes = nodes
         self.node_clock = getattr(nodes, "clock", None) or time.monotonic
@@ -183,9 +197,10 @@ class Wardrive:
         self.logs = self.root / "logs"
         self.clock = clock
         self.state = "idle"
-        self.error = self.failed = ""
+        self.error = self.failed = self.write_fault = ""
         self.adapters = adapters
         self.ble = ble
+        self._own_ble = ble is None
         self.fleet_class = fleet
         self.fleet = None
         self.receiver = receiver
@@ -218,6 +233,7 @@ class Wardrive:
         self.skipped_no_fix = 0
         self.ble_error = ""
         self.ble_ready = False
+        self._node_ble_at = None
         self.set_ignore(self.cfg.get("ignore", ()))
         self._bands = BANDS.get(self.cfg.get("wifi_bands", "all"))
         self._stop = threading.Event()
@@ -268,6 +284,10 @@ class Wardrive:
     def _begin(self):
         if shutil.disk_usage(self.logs).free < MIN_FREE_BYTES:
             raise RuntimeError("Storage is almost full (under 32 MB free)")
+        if self.lora_only:
+            if not self._mesh_wanted(checked=False):
+                raise RuntimeError("The %s is not ready" % getattr(self.cap, "label", "LoRa cap"))
+            self.adapters = []
         self._hotplug = self.adapters is None
         if self.adapters is None:
             hardware.forget_radios()
@@ -278,6 +298,7 @@ class Wardrive:
                 not (self.nodes is not None and self.nodes.in_use()):
             raise RuntimeError("No Wi-Fi adapter found and Bluetooth is off")
         ownership.claim("wardrive")
+        self.write_fault = ""
         self._stop.clear()
         self.ble_ready = False
         self.ble_error = ""
@@ -297,12 +318,23 @@ class Wardrive:
             self._later(plan["sky"], self._sky_turn)
         if self._mesh_wanted():
             self._listen_mesh()
-        if self.nodes is not None:
+        if self.nodes is not None and not self.lora_only:
             self._later(plan["nodes"], self._attach_nodes)
         self._threads = [threading.Thread(target=self._housekeeping, daemon=True, name="wardrive-housekeeping")]
         if self.cfg.get("ble", True):
+            source = self.cfg.get("ble_source", "auto")
+            if self._own_ble and self.ble is not None and getattr(self.ble, "source", "auto") != source:
+                self.ble.close()
+                self.ble = None
             if self.ble is None:
-                self.ble = BleScanner()
+                if self.display_profile == "r36max":
+                    from quartermaster.radio.broadcom_recovery import BroadcomRecovery
+                    args = {"recovery": BroadcomRecovery(active=lambda: not self._stop.is_set())}
+                else:
+                    args = {}
+                if source != "auto":
+                    args["source"] = source
+                self.ble = BleScanner(**args)
             self._threads.append(threading.Thread(target=self._ble_loop, daemon=True, name="ble"))
         for thread in self._threads:
             thread.start()
@@ -465,6 +497,7 @@ class Wardrive:
             watch.stop()
         elif watch is not None:
             watch.configure(self.cfg)
+            watch.prepare()
         elif self.state == "running":
             self._watch_on()
         replan = getattr(self.mesh, "replan", None)
@@ -520,6 +553,7 @@ class Wardrive:
                                   epoch=lambda fix: gps_epoch(fix, self.clock()), gate=self._counting)
         self.mesh.lorawan_sink = self._lorawan_heard
         self.mesh.presence = self._cap_presence
+        self.mesh.own = self.mesh_own
         self.mesh.start(gps_epoch(self.gps.snapshot(), self.clock()))
 
     def _cap_presence(self, present):
@@ -594,13 +628,24 @@ class Wardrive:
                 self._write_summary(final=False)
             except Exception:
                 faults.note("Saving the summary")
+            mesh_fault = None
             for side, what in ((self.aircraft, "aircraft"), (self.mesh, "mesh")):
                 try:
                     if side is not None and hasattr(side, "checkpoint"):
                         side.checkpoint()
-                except Exception:
+                except Exception as exc:
                     faults.note("Saving the %s journal" % what)
+                    if what == "mesh":
+                        mesh_fault = exc
             self._save_took = time.monotonic() - began
+            if self.lora_only:
+                # The mesh file is all a LoRa wardrive has: say so when it could not be written, until it can.
+                if mesh_fault is not None:
+                    self.error = "%s: %s" % (MESH_UNSAVED, getattr(mesh_fault, "strerror", None) or mesh_fault)
+                elif self.error.startswith(MESH_UNSAVED):
+                    self.error = ""
+        if self.lora_only:
+            return bool(self.mesh is not None and self.mesh.count) and not self.error
         return self.log_path is not None and not self.error
 
     def _keep_saving(self):
@@ -609,12 +654,27 @@ class Wardrive:
         else:
             self._sync(force=True)
 
+    def _write_failed(self, exc, what="log"):
+        """Keep the storage warning after writes resume. Main log errors take precedence in the summary."""
+        message = "Cannot write the %s: %s" % (what, getattr(exc, "strerror", None) or exc)
+        if what == "log":
+            self.error = self.failed = message
+        elif not self.failed:
+            self.failed = message
+        number = getattr(exc, "errno", None)
+        if number == errno.EROFS:
+            self.write_fault = "readonly"
+        elif number in (errno.ENOSPC, errno.EDQUOT) and self.write_fault != "readonly":
+            self.write_fault = "full"
+        elif not self.write_fault:
+            self.write_fault = "failed"
+
     def _refused(self, exc):
         """The log took no more. Its file is given up, the next row starts a new one, and the summary will say so.
 
         Call this with the lock held.
         """
-        self.error = self.failed = "Cannot write the log: %s" % (exc.strerror or exc)
+        self._write_failed(exc)
         writer = self.writer
         if writer is None:
             return
@@ -646,7 +706,7 @@ class Wardrive:
     def _finished(self, journal, kept, exc):
         """Count the rows of a finished part. Call this with the lock held."""
         if exc is not None:
-            self.error = self.failed = "Cannot write the log: %s" % (exc.strerror or exc)
+            self._write_failed(exc)
         self.rows += sum(kept.values())
         self.tracker.add_rows(kept)
         if not kept:
@@ -834,7 +894,7 @@ class Wardrive:
                 left = True
         _settle(self.logs)
         self.log_paths, self.rows, self.discarded = [], 0, True
-        self.error = ""
+        self.error = self.write_fault = ""
         self.failed = "Some files of this wardrive could not be removed" if left else ""
 
     def _write_aircraft(self):
@@ -843,7 +903,7 @@ class Wardrive:
         try:
             self.aircraft_path = self.aircraft.finish()
         except (OSError, ValueError) as exc:
-            self.failed = self.failed or "Cannot write the aircraft log: %s" % (getattr(exc, "strerror", None) or exc)
+            self._write_failed(exc, "aircraft log")
 
     def _write_mesh(self):
         if self.mesh is None:
@@ -851,7 +911,7 @@ class Wardrive:
         try:
             self.mesh_path = self.mesh.finish()
         except (OSError, ValueError) as exc:
-            self.failed = self.failed or "Cannot write the mesh log: %s" % (getattr(exc, "strerror", None) or exc)
+            self._write_failed(exc, "mesh log")
 
     def _append(self, row, epoch):
         with self._lock:
@@ -991,15 +1051,9 @@ class Wardrive:
             return
         arrived = self.node_clock()
         min_rssi = self.cfg.get("min_rssi", -100)
-        for net in () if self.waiting else networks:
-            try:
-                when, place = self._placed(net, now, fix)
-                if not self._before_fix(net, arrived) and not self._privacy_blocked(place):
-                    self._wifi_seen(net, when, place, min_rssi)
-            except Exception:
-                faults.note("Logging a Wi-Fi network")
         watch = self.watch
         if watch is not None:
+            allowed = networks
             if self.cfg.get("privacy_fence"):
                 allowed = []
                 for net in networks:
@@ -1008,9 +1062,14 @@ class Wardrive:
                             allowed.append(net)
                     except Exception:
                         faults.note("Checking a Wi-Fi network against the privacy fence")
-                watch.offer_wifi(allowed)
-            else:
-                watch.offer_wifi(networks)
+            watch.offer_wifi(allowed)
+        for net in () if self.waiting else networks:
+            try:
+                when, place = self._placed(net, now, fix)
+                if not self._before_fix(net, arrived) and not self._privacy_blocked(place):
+                    self._wifi_seen(net, when, place, min_rssi)
+            except Exception:
+                faults.note("Logging a Wi-Fi network")
 
     def _wifi_seen(self, net, now, fix, min_rssi):
         if net["rssi"] < min_rssi or (self._bands and net["band"] not in self._bands):
@@ -1065,6 +1124,8 @@ class Wardrive:
 
     def _node_ble(self, seen):
         """A node reports a device again only when it has something new to say."""
+        if seen:
+            self._node_ble_at = time.monotonic()
         self._ble_sink(seen, {})
 
     def _ble_sink(self, seen, last_rssi):
@@ -1129,10 +1190,17 @@ class Wardrive:
                        deep=self.deep.status() if self.deep is not None else None,
                        power=self._power_status(),
                        adapters=self.radio_status(), ble_error=self.ble_error, ble_ready=self.ble_ready,
-                       ble_adapter=getattr(self.ble, "adapter_path", None),
-                       error=self.error, failed=self.failed, gps=fix, privacy_fence=privacy,
+                       ble_adapter=getattr(self.ble, "adapter_path", None), ble_nodes=self._nodes_hear_ble(),
+                       error=self.error, failed=self.failed, write_fault=self.write_fault, gps=fix, privacy_fence=privacy,
                        gps_weak=bool(fix.get("valid") and limit and isinstance(hdop, (int, float)) and hdop > limit))
+        if self.lora_only:
+            summary["lora_only"] = True
         return summary
+
+    def _nodes_hear_ble(self):
+        """Whether a node sent Bluetooth sightings lately, so a stopped built-in scan is not the whole picture."""
+        heard = self._node_ble_at
+        return heard is not None and time.monotonic() - heard < NODE_BLE_SECONDS
 
     def _power_status(self):
         guard = self.guard
@@ -1166,7 +1234,7 @@ class Wardrive:
             with os.fdopen(fd, "a", encoding="utf-8", newline="") as out:
                 csv.writer(out, lineterminator="\n").writerows(_summary_row(d, self.tracker) for d in devices)
         except OSError as exc:
-            self.failed = self.failed or "Cannot write the summary: %s" % (exc.strerror or exc)
+            self._write_failed(exc, "summary")
 
     def _write_summary(self, final=True):
         """A spreadsheet next to the log: one line per device with its strongest and weakest sighting. Before the
@@ -1194,7 +1262,7 @@ class Wardrive:
                 self._summaries.add(path)
         except (OSError, ValueError) as exc:
             if final:
-                self.failed = self.failed or "Cannot write the summary: %s" % (getattr(exc, "strerror", None) or exc)
+                self._write_failed(exc, "summary")
             else:
                 faults.note("Saving the summary")
         for hidden in (tmp, aside) if final else (tmp,):

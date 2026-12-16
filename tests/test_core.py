@@ -405,6 +405,20 @@ def test_gps_candidates_never_include_the_bluetooth_uart(tmp_path):
     assert hardware.gps_candidates(tmp_path / "tty", dev) == []
 
 
+def test_pi_gps_uart_respects_node_ownership(tmp_path):
+    dev = tmp_path / "dev"
+    dev.mkdir()
+    port = dev / "ttyS0"
+    port.touch()
+    (dev / "serial0").symlink_to(port)
+    assert hardware.hold_port(port, "node")
+    try:
+        assert hardware.gps_candidates(tmp_path / "tty", dev, cardputer=False, pi_uart=True) == []
+    finally:
+        hardware.let_go_port(port, "node")
+    assert hardware.gps_candidates(tmp_path / "tty", dev, cardputer=False, pi_uart=True)[0]["path"] == str(port)
+
+
 def test_rails_power_a_uart_gps_and_are_put_back(tmp_path):
     cap, grove, missing = tmp_path / "cap", tmp_path / "grove", tmp_path / "missing"
     cap.write_text("0\n")
@@ -414,6 +428,25 @@ def test_rails_power_a_uart_gps_and_are_put_back(tmp_path):
     assert cap.read_text() == "1" and grove.read_text() == "1\n"
     rails.restore()
     assert cap.read_text() == "0" and grove.read_text() == "1\n"
+
+
+def test_the_top_5v_stays_on_while_the_top_port_is_a_usb_port(tmp_path):
+    from quartermaster.system import power
+    top, switch = tmp_path / "top", tmp_path / "usb"
+    top.write_text("0\n")
+    switch.write_text("255\n")
+    rails = Rails([top], keep=lambda path: power.top_usb_keeps(path, switch) or True)
+    assert rails.on() and top.read_text() == "1"
+    rails.restore()
+    assert top.read_text() == "1"                        # a USB board on the top port runs on it
+    switch.write_text("0\n")
+    assert not power.top_usb_keeps(power.RAILS[0], switch) and power.top_usb_keeps(power.RAILS[0], top)
+    assert not power.top_usb_keeps(power.RAILS[1], top)
+    plain = Rails([top], keep=lambda path: False)
+    top.write_text("0\n")
+    plain.on()
+    plain.restore()
+    assert top.read_text() == "0"
 
 
 def test_gps_powers_rails_only_for_a_port_that_is_not_usb(tmp_path, monkeypatch):
@@ -949,6 +982,28 @@ def test_advertisement_bytes_are_asked_for_as_byte_arrays_and_read_the_same():
     as_lists = dict(device, ManufacturerData={76: [2, 21, 1]}, ServiceData={"0000fef3-0000-1000-8000-00805f9b34fb": [9]})
     assert found == [ble.BleScanner._record(as_lists)]
     assert found[0]["manufacturer"] == {76: b"\x02\x15\x01"}
+
+
+def test_bluetooth_recovery_can_restart_a_stalled_discovery_bluez_still_reports_as_running():
+    path = "/org/bluez/hci0"
+    objects = {path: {"org.bluez.Adapter1": {"Powered": True, "Discovering": True}}}
+    handled = []
+    recovery = types.SimpleNamespace(
+        check=lambda adapter, found: handled.append((adapter, found)) or True,
+        in_progress=lambda: True,
+    )
+    scanner = ble.BleScanner(recovery=recovery)
+    scanner.started = True
+    scanner.adapter_path = path
+    scanner.manager = types.SimpleNamespace(GetManagedObjects=lambda **kwargs: objects)
+    scanner.dbus = types.SimpleNamespace(exceptions=types.SimpleNamespace(DBusException=RuntimeError))
+
+    with pytest.raises(ble.ScanUnavailable, match="Reconnecting"):
+        scanner.scan()
+    assert handled == [(path, objects)]
+    assert not scanner.started and scanner.manager is None
+    with pytest.raises(ble.ScanUnavailable, match="Reconnecting"):
+        scanner.scan()
 
 
 def test_bluetooth_discovery_that_blue_z_dropped_is_started_again_without_spinning(monkeypatch):

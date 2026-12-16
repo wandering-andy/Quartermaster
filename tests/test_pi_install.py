@@ -112,13 +112,18 @@ def test_handheld_entry_opens_selected_hat_and_closes_it_on_exit(profile, monkey
     monkeypatch.setattr(engine, "DEFAULT_ROOT", tmp_path)
     monkeypatch.setattr(config, "load", lambda: {"gps_source": "/dev/ttyS0"})
     monkeypatch.setattr(GPS, "run", lambda self, stopped: stopped.wait(5))
+    ports = [{"path": "/dev/ttyACM0", "label": "USB GPS"}]
+    find_ports = Mock(return_value=ports)
+    monkeypatch.setattr(hardware, "gps_candidates", find_ports)
     seen = []
 
     def create(display, keyboard, gps, cfg, *, root, splash, hw, cap, updates, intro):
         assert display is panel and keyboard is buttons
         assert Path.cwd() == original_dir and opened_from[0].is_dir()
         assert gps.mode == "auto" and not gps.rails.paths and not cap.cardputer
-        assert gps.candidates is hw._gps_ports and gps.candidates.keywords == {"cardputer": False}
+        assert gps.candidates is hw._gps_ports
+        assert gps.candidates() == ports
+        find_ports.assert_called_once_with(cardputer=False)
         assert updates is updates_check.check_pi and not splash and intro is None
         instance = Mock(logs_dir=tmp_path)
         seen.append(instance)
@@ -176,6 +181,8 @@ def test_pi_installer_contains_both_profiles_and_an_unprivileged_launcher(tmp_pa
     assert (stage / "etc/quartermaster/display").read_text().strip() == "st7735-128"
     assert (stage / "DEBIAN/conffiles").read_text().strip() == "/etc/quartermaster/display"
     assert (stage / "usr/lib/quartermaster/app/quartermaster/ui/hat.py").is_file()
+    for name in ("ui/orientation.py", "ui/hg_screen.py", "system/hg_hat.py"):
+        assert (stage / "usr/lib/quartermaster/app/quartermaster" / name).is_file()
     for name in ("online/stats.py", "online/sitelogos.py", "ui/stats_screen.py", "assets/logos/wardrift.png"):
         assert (stage / "usr/lib/quartermaster/app/quartermaster" / name).is_file(), name
     assert not any(stage.rglob("__pycache__"))
@@ -200,6 +207,7 @@ def test_pi_installer_contains_both_profiles_and_an_unprivileged_launcher(tmp_pa
     assert sorted(path.relative_to(shipped) for path in shipped.rglob("*") if path.is_file()) == pictures
     assert all((shipped / path).read_bytes() == (source / path).read_bytes() for path in pictures)
     assert not (stage / "usr/share/APPLaunch").exists()
+    assert (stage / "usr/lib/quartermaster/app/quartermaster/ui/hat_link.py").is_file()
     assert not (stage / "usr/lib/tmpfiles.d/quartermaster.conf").exists()
 
 

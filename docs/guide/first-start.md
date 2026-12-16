@@ -12,8 +12,8 @@ Then the menu shows eight tiles. Press the letter to jump straight to one:
 | --- | --- | --- |
 | **W** | Wardrive | Start a wardrive, or go back to the one running. |
 | **R** | Recon | Look for cameras, trackers and other surveillance gear. See [Drive Alerts and Recon](alerts.md). |
-| **L** | Logs | Your saved wardrives. |
-| **U** | Uploads | What has been sent to WiGLE, WDGWars and Wardrift. |
+| **L** | Logs | Your saved wardrives, a report on each one, and what has been sent to WiGLE, WDGWars and Wardrift. See [Logs screen](wardrive.md#logs-screen). |
+| **A** | Radio | What the radios beside Wi-Fi and Bluetooth hear. With an RTL-SDR stick, the aircraft around you. With the LoRa cap, the mesh nodes around you. See [Aircraft and LoRa](aircraft-and-lora.md#aircraft-viewer). |
 | **H** | Hardware | Everything that is plugged in, and any problem with it. |
 | **S** | Settings | See [Settings](settings.md). |
 | **T** | Stats | Your own numbers and ranks on WiGLE, WDGWars and Wardrift. See [Stats](stats.md). |
@@ -22,6 +22,8 @@ Then the menu shows eight tiles. Press the letter to jump straight to one:
 **About** is the last line of **Settings**, with the version, the credits and **T** for tips. To get there fast, press **S** and move up once: the list goes round to its last line. Before 1.4.0, About was a tile on the menu.
 
 **Keys**, with your upload keys, is the line above About. Press **S** and move up twice. Before 1.4.17, Keys was a tile on the menu, with the key **K**. See [Uploads](uploads.md#where-keys-is).
+
+**Uploads** was a tile of its own, with the key **U**, up to 1.4.23. It is now part of **Logs**, and **Radio** has its place on the menu. See [Uploads](uploads.md#uploads-on-the-logs-screen).
 
 **Settings > Theme** changes the colors of every screen. See [Themes](settings.md#themes).
 
@@ -95,15 +97,19 @@ Next: [The wardrive screen and keys](wardrive.md).
 
 The battery level is at the top of every screen. You get a notice at 20 % and at 10 %.
 
-At 5 %, off the charger for 15 seconds, a running wardrive is saved in full at once. It says "Battery 5%. Wardrive saved. Still recording." The wardrive keeps running and keeps saving every few seconds from then on, so a battery that gives out costs a few seconds at most. The next time Quartermaster opens, it finishes that log. Once a charger has been in for 15 seconds, the extra saving ends.
+On the **CardputerZero**, the first reading of **5 % or less** off the charger triggers a red **LOW BATTERY** warning and three loud pairs of falling notes. The alarm uses the high volume setting even when drive alerts are off. The system speaker must be unmuted.
 
-When the battery is almost empty (3 %), a running wardrive is saved and Quartermaster closes, so the Cardputer can switch off safely. If you plug in a charger in time, it stays open.
+Quartermaster saves the current wardrive immediately and stops recording. There is no need to press a key. The warning tells you whether a log was saved. Press a key or wait ten seconds to see the summary. Check the summary for details if the log was empty or the save failed.
+
+While the battery is this low, plug in a charger or charge above 5 % before starting another wardrive. This also applies to automatic starts. Plugging in keeps an active drive going. A stopped drive stays stopped until you start a new one.
+
+At 3 % or less for 15 seconds off the charger, Quartermaster gives a closing notice and closes ten seconds later so the Cardputer can switch off safely. Plug in during the notice to keep it open.
 
 ## On a DIY Raspberry Pi
 
 **Opening Quartermaster.** A ready SD card image opens Quartermaster by itself each time the Pi starts. The first start of a new card takes a few minutes, and the Pi may restart once. After a manual install, the [DIY guide](../diy.md) shows how to make it start by itself. Any button skips the boot animation.
 
-**The menu** is a list of the same eight items. Move through it with the joystick, and press the joystick or **K1** to open one. The line under the list tells you about the item you are on, as the tiles do on the CardputerZero. With a USB keyboard, the letters jump straight to an item. If you have not added any upload keys yet, the same note shows as on the CardputerZero: "Add your upload keys under Settings > Keys". **Keys** is the setting before **About**: open **Settings**, move the joystick up twice and press **OK**.
+**The menu** shows the same eight items in two columns. Move through it with the joystick, and press the joystick or **K1** to open one. The line under the grid tells you about the item you are on, as the tiles do on the CardputerZero. With a USB keyboard, the letters jump straight to an item. If you have not added any upload keys yet, the same note shows as on the CardputerZero: "Add your upload keys under Settings > Keys". **Keys** is the setting before **About**: open **Settings**, move the joystick up twice and press **OK**.
 
 **The Hardware screen** shows one device at a time. Its place in the list is in the top right corner, such as "4 / 5". Move the joystick up and down to go through the devices.
 
@@ -119,4 +125,4 @@ When the battery is almost empty (3 %), a running wardrive is saved and Quarterm
 
 **Your first wardrive.** On the menu, choose **Wardrive** and press **OK**. To stop, press **OK**, then **OK** again, because **Stop + save** is picked first. See [the wardrive screen on a Pi](wardrive.md#on-a-diy-raspberry-pi).
 
-**Battery.** A Pi has no battery of its own. The battery level shows at the top right only when the Pi's power supply reports a battery to Linux. Without one, there are no battery notices, and a running wardrive is not saved early at 5 % or 3 %. With one, the notices and the saving work as on the CardputerZero. When Quartermaster closes at 3 %, it stays closed until the Pi starts again.
+**Battery.** A Pi has no battery of its own. Battery notices and automatic low battery saves require a power supply that reports its level to Linux. After 15 seconds at 5 % or less off the charger, the Pi saves the wardrive and keeps recording, saving again every few seconds. When Quartermaster closes at 3 %, it stays closed until the Pi starts again.

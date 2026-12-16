@@ -40,6 +40,102 @@ def words(found):
     return " ".join(text for text, *_ in found)
 
 
+def test_r36max_menu_uses_gamepad_labels_and_quits_to_launcher(monkeypatch, tmp_path):
+    monkeypatch.setattr(Display, "profile", "r36max", raising=False)
+    monkeypatch.setattr(Display, "width", 240, raising=False)
+    monkeypatch.setattr(Display, "height", 240, raising=False)
+    app = make_app(tmp_path, updates=None)
+
+    assert app.compose().size == (240, 240)
+    assert "A select · B quit · X actions" in words(on_hat(app, monkeypatch))
+    app.push(screens.About())
+    assert "dag nazty" in {text for text, *_ in on_hat(app, monkeypatch)}
+    app.open("Settings")
+    assert "check_updates" not in {key for key, *_ in app.screen.items}
+    press(app, "ESC", "ESC")
+    assert app.screen.title == "Quit Quartermaster?"
+    press(app, "RIGHT", "ENTER")
+    assert not app.running
+
+
+@pytest.fixture
+def handheld(monkeypatch, tmp_path):
+    monkeypatch.setattr(Display, "profile", "r36max", raising=False)
+    monkeypatch.setattr(Display, "width", 240, raising=False)
+    monkeypatch.setattr(Display, "height", 240, raising=False)
+    return make_app(tmp_path, updates=None)
+
+
+def test_r36max_settings_list_uses_handheld_help_and_controls(handheld, monkeypatch):
+    handheld.open("Settings")
+    screen = handheld.screen
+    screen.index = next(index for index, (key, *_rest) in enumerate(screen.items) if key == "auto_upload")
+    text = words(on_hat(handheld, monkeypatch))
+    assert "Automatic sends finished logs whenever the R36MAX is online." in text
+    assert "↕ setting · A change" in text
+
+
+def test_r36max_recon_fits_and_uses_gamepad_actions(handheld, monkeypatch):
+    app = handheld
+    app.open("Recon")
+    text = words(on_hat(app, monkeypatch))
+    assert "A  Start Recon" in text and "B back · X watch list" in text
+    assert "Flagged devices" in text and "quartermaster/recon" in text
+
+    press(app, "TAB")
+    assert isinstance(app.screen, recon_screens.Categories)
+    text = words(on_hat(app, monkeypatch))
+    assert "On" in text and "A toggle · B back · X actions" in text
+    before = app.cfg["recon_categories"]
+    press(app, "ENTER")
+    assert len(app.cfg["recon_categories"]) == len(before) - 1
+    assert "Off" in words(on_hat(app, monkeypatch))
+    press(app, "TAB", "ENTER", "ESC", "ENTER")
+    assert app.recon_running
+    assert "Nothing flagged nearby" in words(on_hat(app, monkeypatch))
+
+    render_screens.flagged(app)
+    drawn = {text for text, *_ in on_hat(app, monkeypatch)}
+    assert {"Flagged", "Strong", "Wi-Fi", "Bluetooth", "34", "19", "-52 dBm", "2s"} <= drawn
+    assert "Flagged only · Threat" in drawn and "A details · B back · X actions" in drawn
+    press(app, "TAB")
+    assert app.square.actions == [("Stop Recon", "SPACE"), ("Show all devices", "A"), ("Sort by signal", "S")]
+    press(app, "DOWN", "ENTER")
+    assert "All devices · Threat" in words(on_hat(app, monkeypatch))
+    press(app, "TAB", "DOWN", "DOWN", "ENTER")
+    assert "All devices · Signal" in words(on_hat(app, monkeypatch))
+    press(app, "ENTER")
+    assert isinstance(app.screen, recon_screens.ReconDetail)
+    assert "↕ scroll · A find · B back" in words(on_hat(app, monkeypatch))
+    press(app, "ENTER")
+    assert isinstance(app.screen, recon_screens.Finder)
+    assert "Last 30 s" in words(on_hat(app, monkeypatch))
+    press(app, "TAB")
+    assert app.square.actions == [("Reset peak", "R")]
+    press(app, "ESC", "ESC", "ESC", "TAB", "ENTER")
+    assert not app.recon_running
+
+
+def test_r36max_recon_explains_stale_and_missing_devices(handheld, monkeypatch):
+    app = handheld
+    finder = heard_closer(app, monkeypatch)
+    device = app.recon.device(*finder.key)
+    device["last_seen"] -= 20
+    monkeypatch.setattr(app.recon, "device", lambda *_: device)
+    app.push(finder)
+    text = words(on_hat(app, monkeypatch))
+    assert "Signal stale" in text and "WARMER" not in text
+
+    detail = recon_screens.ReconDetail(*finder.key)
+    app.push(detail)
+    monkeypatch.setattr(app.recon, "device", lambda *_: None)
+    text = words(on_hat(app, monkeypatch))
+    assert "no longer in the live list." in text and "A find" not in text
+    press(app, "ENTER")
+    assert app.screen is detail
+    app.stop_recon()
+
+
 def test_hat_menu_and_native_frames(app):
     for index, (_, label, _) in enumerate(screens.Home.TILES):
         assert app.screen.index == index
@@ -52,14 +148,115 @@ def test_hat_menu_and_native_frames(app):
             assert isinstance(app.screen, screens.Picker)
             press(app, "ESC", "ESC")
         press(app, "DOWN")
+        if index == 3:
+            assert app.screen.index == 0
+            press(app, "RIGHT")
+        if index == 7:
+            assert app.screen.index == 4
+            press(app, "LEFT")
     assert app.screen.index == 0
     app.busy("Starting wardrive…")
     assert app.display.last.size == img.size
 
 
+def test_hat_home_directions_stay_in_their_row_and_column(app, monkeypatch):
+    labels = [label for _, label, _ in app.screen.TILES]
+    for idx in range(len(labels)):
+        app.screen.index = idx
+        text = words(on_hat(app, monkeypatch))
+        assert all(label in text for label in labels)
+        press(app, "RIGHT")
+        assert app.screen.index == 4 + idx % 4
+        press(app, "LEFT")
+        assert app.screen.index == idx % 4
+        app.screen.index = idx
+        press(app, "UP")
+        assert app.screen.index == 4 * (idx // 4) + (idx - 1) % 4
+        press(app, "DOWN")
+        assert app.screen.index == idx
+
+
+def test_hat_keyboard_never_changes_columns_on_vertical_wrap(app):
+    app.push(screens.TextInput("Device name", lambda _: None))
+    press(app, "TAB")
+    for i in range(len(app.square.characters())):
+        app.square.cell = i
+        press(app, "UP")
+        assert app.square.cell % 8 == i % 8
+        press(app, "DOWN")
+        assert app.square.cell == i
+        press(app, "LEFT")
+        assert app.square.cell // 8 == i // 8
+        press(app, "RIGHT")
+        assert app.square.cell == i
+
+
+def test_hat_home_from_modal_and_actions_never_confirms_or_stops_a_drive(app):
+    press(app, "ENTER", "ENTER")
+    assert isinstance(app.screen, screens.Confirm) and app.wardriving
+    press(app, "HAT_HOME")
+    assert isinstance(app.screen, screens.Home) and app.wardriving
+    press(app, "RIGHT", "DOWN", "ENTER", "TAB")
+    assert app.square.mode == "actions"
+    press(app, "HAT_HOME")
+    assert isinstance(app.screen, screens.Home) and app.wardriving and app.square.mode == ""
+    saved = []
+    app.push(screens.TextInput("Test", saved.append))
+    press(app, "TAB", "HAT_HOME")
+    assert isinstance(app.screen, screens.Home) and not saved and app.wardriving
+    app.stop_wardrive()
+
+
+def test_hat_controls_test_cannot_start_an_action(app, monkeypatch):
+    for back in ("ESC", "TAB"):
+        press(app, "TAB", "RIGHT", "ENTER")
+        assert app.square.mode == "controls" and not app.square.checked
+        for name in ("UP", "DOWN", "LEFT", "RIGHT", "ENTER"):
+            press(app, name)
+            assert app.square.last_key == name
+            assert "Check controls" in words(on_hat(app, monkeypatch))
+        assert len(app.square.checked) == 5
+        press(app, back)
+        assert app.square.mode == "" and isinstance(app.screen, screens.Home)
+        assert app.screen.index == 0 and not app.wardriving
+
+
+def test_hat_sideways_moves_in_hardware_and_choices_do_not_confirm(app):
+    app.open("Hardware")
+    press(app, "RIGHT")
+    assert app.screen.top == 1
+    press(app, "LEFT")
+    assert app.screen.top == 0
+    selected = []
+    options = [(i, str(i), "") for i in range(10)]
+    picker = screens.Picker("Pick", options, 0, selected.append)
+    app.push(picker)
+    press(app, "RIGHT")
+    assert picker.index == picker.VISIBLE
+    press(app, "LEFT")
+    assert picker.index == 0 and not selected
+
+
+@pytest.mark.parametrize("place", ["top", "bottom"])
+def test_hat_menu_notice_never_hides_the_selected_tile(app, monkeypatch, place):
+    monkeypatch.setattr(app.square, "notice_text", lambda *_: ("First\nSecond\nThird", gfx.AMBER, place == "top"))
+    height = (app.square.small.size + 3) * 3 + 4
+    for index in range(len(screens.Home.TILES)):
+        app.screen.index = index
+        frame = app.compose()
+        y0, y1 = (height, app.square.bottom) if place == "top" else (app.square.top, app.square.bottom - height)
+        tile = frame.crop((0, y0, frame.width, y1))
+        assert dict((rgb, count) for count, rgb in tile.getcolors(100000)).get(gfx.GOLD, 0) > 400
+        assert screens.Home.TILES[index][1] in words(on_hat(app, monkeypatch))
+
+
 def test_hat_wardrive_actions_and_confirm(app):
     press(app, "ENTER")
     assert app.wardriving
+    press(app, "LEFT")
+    assert app.screen.filter == "ble"
+    press(app, "RIGHT")
+    assert app.screen.filter == "all"
     press(app, "TAB", "ENTER")
     assert app.screen.filter == "wifi"
     press(app, "ENTER")
@@ -74,6 +271,30 @@ def test_hat_wardrive_actions_and_confirm(app):
     press(app, "RIGHT", "ENTER")
     assert isinstance(app.screen, screens.Summary)
     assert not app.wardriving
+
+
+@pytest.mark.parametrize("place", ["top", "bottom"])
+def test_hat_multiline_notice_leaves_counters_visible(app, monkeypatch, place):
+    press(app, "ENTER")
+    app.cfg["alert_place"] = place
+    app.square.sync(app.screen)
+    monkeypatch.setattr(app.square, "notice_text", lambda *_: ("First\nSecond\nThird", gfx.GOLD, place == "top"))
+    calls = {}
+    put = gfx.Canvas.put
+
+    def record(canvas, xy, text, face, fill=gfx.TEXT, anchor="la"):
+        calls[text] = face.getbbox(text, anchor=anchor)[1::2]
+        calls[text] = tuple(y + xy[1] for y in calls[text])
+        return put(canvas, xy, text, face, fill, anchor)
+
+    monkeypatch.setattr(gfx.Canvas, "put", record)
+    app.compose()
+    names = ["Wi-Fi", "Bluetooth", "Rows"]
+    notes = ["First", "Second", "Third"]
+    order = notes + names if place == "top" else names + notes
+    assert all(calls[a][1] <= calls[b][0] for a, b in zip(order, order[1:]))
+    assert calls[order[-1]][1] <= app.square.bottom
+    app.stop_wardrive()
 
 
 def test_hat_throws_a_wardrive_away_with_the_stick_after_asking_once(app, drawn):
@@ -245,7 +466,7 @@ def test_hat_keys_say_which_are_saved_and_what_the_last_test_said(app, monkeypat
     assert "Scan a QR code, then paste all your keys in a web page." in words(on_hat(app, monkeypatch))
     press(app, "DOWN")
     assert ("Not set", gfx.MUTED) in [(text, fill) for text, _, _, fill in on_hat(app, monkeypatch)]
-    assert "Press K3 and choose Test to check it." in words(on_hat(app, monkeypatch))
+    assert "Hold K3 and choose Test to check it." in words(on_hat(app, monkeypatch))
     app.save_key("wigle_name", "AID0f1e2d3c4b5a6978")
     app.save_key("wigle_token", "5a4b3c2d1e0f")
     press(app, "TAB")
@@ -270,7 +491,7 @@ def test_hat_details_wrap_to_the_screen_in_the_colors_of_their_rows(tmp_path, ap
         press(app, "DOWN")
     refused = " ".join(text for text, _, _, fill in found if fill == gfx.RED)
     assert "WDGWars refused the file (400): bad header" in refused
-    assert "quartermaster_" in words(found) and "↕ scroll · K3 actions" in words(found)
+    assert "quartermaster_" in words(found) and "↕ scroll · Hold K3" in words(found)
     app.push(screens.Tips())
     assert "↕ scroll · K2 back" in words(on_hat(app, monkeypatch))
     app.start_wardrive()
@@ -278,7 +499,7 @@ def test_hat_details_wrap_to_the_screen_in_the_colors_of_their_rows(tmp_path, ap
     app.push(recon_screens.DriveAlertDetail(app.drive.watch.alert_list()[0]))
     found = on_hat(app, monkeypatch)
     assert ("Kind: Flock camera", gfx.RED) in [(text, fill) for text, _, _, fill in found]
-    assert "↕ scroll · K3 actions" in words(found)
+    assert "↕ scroll · Hold K3" in words(found)
     app.stop_wardrive()
 
 
@@ -301,7 +522,7 @@ def test_the_hat_finder_shows_the_trend_the_peak_and_a_rough_distance(app, monke
     shown = {text: fill for text, _, _, fill in found}
     assert shown["WARMER"] == gfx.GREEN and shown["-52"] == gfx.GREEN and "peak -52 dBm" in shown
     assert any(text.startswith("≈ ") and text.endswith(" (rough)") for text in shown)
-    assert "Flock-3A1007" in shown and "K2 back · K3 actions" in shown
+    assert "Flock-3A1007" in shown and "K2 back · Hold K3" in shown
     monkeypatch.setattr(app.recon, "device", lambda *key: None)
     assert "Device lost It has not been heard for a while." in words(on_hat(app, monkeypatch))
 
@@ -336,7 +557,7 @@ def test_the_hat_summary_shows_every_number_and_where_the_log_goes(app, monkeypa
     text = words(found)
     for label, value in app.screen.rows():
         assert label in text and value.replace("  ", " ") in text.replace("  ", " "), (label, value)
-    assert app.screen.sentence(app)[0] in text and "OK menu · K3 actions" in text
+    assert app.screen.sentence(app)[0] in text and "OK menu · Hold K3" in text
     press(app, *["UP"] * 12)
     assert app.square.detail_line == 0
 
@@ -395,3 +616,28 @@ def test_holding_the_stick_moves_on_but_a_held_key_never_opens_the_k3_choice(app
     app.keyboard.queue.extend([Key("ENTER", repeat=True)])
     press(app)
     assert app.square.mode == "actions"
+
+
+def test_the_lists_settings_open_are_lists_on_a_hat(app, monkeypatch):
+    app.cfg.update(ignore=["Home Base", "AA:BB:CC:DD:EE:FF"], drive_watch=["veh*"], drive_alert_skip=["Neighbor"])
+    large = app.display.width == 240
+    for make, shown, kinds in ((screens.IgnoreList, ["Home Base", "AA:BB:CC:DD:EE:FF"], ["name", "address"]),
+                               (recon_screens.MyAlerts, ["veh*"], ["pattern"]),
+                               (recon_screens.SkipList, ["Neighbor"], ["name"])):
+        app.push(make())
+        found = [text for text, *_ in on_hat(app, monkeypatch)]
+        # Every entry whole; the 1.44 inch HAT leaves out what kind it is, so an address fits.
+        assert all(word in found for word in shown) and "Hold K3 · K2 back" in found, (make, found)
+        assert all(word in found for word in kinds) == large
+        app.pop()
+    app.cfg.update(drive_alert_types=["flock"], drive_alert_mute=[])
+    app.push(recon_screens.AlertTypes())
+    text = words(on_hat(app, monkeypatch))
+    assert "On Flock cameras Off Axon body cams" in text and "Tone: " in text
+    assert "OK on/off · ↔ tone" in text
+    press(app, "ENTER")
+    assert "flock" not in app.cfg["drive_alert_types"]
+    app.pop()
+    app.push(recon_screens.Categories())
+    text = words(on_hat(app, monkeypatch))
+    assert "On Flock cameras" in text and "What Recon lists and alerts about." in text

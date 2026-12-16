@@ -28,6 +28,10 @@ USB_TTY = re.compile(r"tty(ACM|USB)\d+")
 # The ESP32-C5's own USB port, and the USB-serial bridges of ESP32-C5 boards. A bridge can be a GPS as well.
 NODE_NATIVE = "303a:1001"
 NODE_BRIDGES = ("10c4:ea60", "1a86:55d4", "1a86:7523", "1a86:55d3")
+NODE_GPIO = "gpio"
+TOP_PORT_POWER = Path("/sys/class/leds/ext_5v_out/brightness")
+# Turns the D+ and D- pins of the top port into the fourth port of the USB hub, for a USB board on the top port.
+TOP_USB = Path("/sys/class/leds/ext_usb_gpio_fun/brightness")
 
 # Driver name -> chipset family, for the adapter line in the UI.
 DRIVER_CHIPSETS = {
@@ -359,6 +363,41 @@ def by_id_links(by_id=BY_ID):
     return {_real(os.path.join(str(by_id), name)): os.path.join(str(by_id), name) for name in names}
 
 
+def cardputer_uart(dev=Path("/dev")):
+    """The CardputerZero's first UART (GPIO 14 and 15) as a real path, never the Bluetooth one. None when missing."""
+    bluetooth = _target(Path(dev) / "serial1")
+    for name in ("serial0", "ttyS0"):
+        port = _target(Path(dev) / name)
+        if port is not None and port != bluetooth:
+            return str(port)
+    return None
+
+
+def top_port(dev=Path("/dev"), power=TOP_PORT_POWER):
+    """The UART on the CardputerZero's top port, for a node wired to its TX, RX, 5 V and GND. None elsewhere.
+
+    It is the same UART as the Cap and the Grove port."""
+    if not Path(power).exists():
+        return None
+    return cardputer_uart(dev)
+
+
+def set_top_usb(on, switch=TOP_USB, power=TOP_PORT_POWER):
+    """Make the D+ and D- pins of the top port a USB port (on) or GPIO pins again (off), with 5 V on the port for a
+    USB board. A device on it then shows up like any other USB device. False where the CardputerZero's switch is
+    missing or cannot be set. A Cap LoRa-1262 sets the pins back to GPIO while it is in use, and back after."""
+    switch, power = Path(switch), Path(power)
+    if not switch.exists():
+        return False
+    try:
+        if on and power.exists() and power.read_text().strip() == "0":
+            power.write_text("255")
+        switch.write_text("255" if on else "0")
+    except OSError:
+        return False
+    return True
+
+
 def gps_candidates(sys_tty=SYS_TTY, dev=Path("/dev"), extra=(), *, cardputer=True, pi_uart=False):
     """Serial ports that may carry NMEA, most likely first: USB receivers, then the cap and Grove UART.
 
@@ -379,23 +418,11 @@ def gps_candidates(sys_tty=SYS_TTY, dev=Path("/dev"), extra=(), *, cardputer=Tru
                       "label": known or product or "USB serial", "likely": looks_gps})
     found.sort(key=lambda item: not item["likely"])
     # The Cardputer's first UART carries its Cap / Grove GPS. On a DIY Pi it may be the console.
-    if cardputer:
-        bluetooth = _target(Path(dev) / "serial1")
-        for name in ("serial0", "ttyS0"):
-            port = _target(Path(dev) / name)
-            if port is not None and port != bluetooth:
-                found.append({"path": str(port), "kind": "uart", "usb_id": "",
-                              "label": "Cap / Grove UART", "likely": True})
-                break
-    elif pi_uart:
-        # On a Pi Zero 2 W, serial0 is the primary UART on GPIO14/15; serial1 carries Bluetooth.
-        bluetooth = _target(Path(dev) / "serial1")
-        for name in ("serial0", "ttyS0"):
-            port = _target(Path(dev) / name)
-            if port is not None and port != bluetooth:
-                found.append({"path": str(port), "kind": "uart", "usb_id": "",
-                              "label": "Pi GPIO UART (BCM 14/15, header pins 8/10)", "likely": True})
-                break
+    if cardputer or pi_uart:
+        port = cardputer_uart(dev)
+        if port is not None and "node" not in (port_holder(port), port_mark(port)):
+            label = "Cap / Grove UART" if cardputer else "Pi GPIO UART (BCM 14/15, header pins 8/10)"
+            found.append({"path": port, "kind": "uart", "usb_id": "", "label": label, "likely": True})
     for path in extra:
         if path and all(c["path"] != path for c in found):
             found.insert(0, {"path": path, "kind": "custom", "usb_id": "", "label": "Custom port", "likely": True})
@@ -673,6 +700,26 @@ def bluetooth_adapters(sys_bt=Path("/sys/class/bluetooth")):
                     "label": (" ".join(x for x in (_read(usb / "manufacturer"), _read(usb / "product")) if x)
                               if usb is not None else "Built-in Bluetooth")})
     return out
+
+
+def bluetooth_blocks(sys_rfkill=Path("/sys/class/rfkill")):
+    """Read controller-specific Linux blocks. Absence of a block does not establish BlueZ power or access."""
+    try:
+        switches = list(Path(sys_rfkill).iterdir())
+    except OSError:
+        return {}
+    blocks = {}
+    for switch in switches:
+        if _read(switch / "type") != "bluetooth":
+            continue
+        name = _read(switch / "name")
+        if not re.fullmatch(r"hci\d+", name):
+            continue
+        if _read(switch / "hard") == "1":
+            blocks[name] = "hard"
+        elif _read(switch / "soft") == "1" and name not in blocks:
+            blocks[name] = "soft"
+    return blocks
 
 
 def os_release():

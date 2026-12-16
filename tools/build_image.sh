@@ -29,7 +29,7 @@ kept=(NetworkManager.service bluetooth.service systemd-timesyncd.service rpi-res
       regenerate_ssh_host_keys.service cloud-init-local.service cloud-init-main.service cloud-init-network.service
       cloud-config.service cloud-final.service)
 data=/var/lib/quartermaster/quartermaster
-log_folders=(logs recon aircraft)
+log_folders=(logs recon aircraft listen)
 
 die() { echo "build_image: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
@@ -299,6 +299,8 @@ install -D -m 644 "$here/packaging/image/quartermaster-boot-config.service" \
     "$mnt/etc/systemd/system/quartermaster-boot-config.service"
 install -D -m 644 "$here/packaging/image/50-quartermaster-wifi-scan.rules" \
     "$mnt/etc/polkit-1/rules.d/50-quartermaster-wifi-scan.rules"
+install -D -m 644 "$here/packaging/image/51-quartermaster-wifi-join.rules" \
+    "$mnt/etc/polkit-1/rules.d/51-quartermaster-wifi-join.rules"
 in_chroot systemctl enable "${units[@]}"
 printf 'VERSION=%s\nHAT=%s\nBASE_IMAGE=%s\nBUILT=%s\n' "$version" "$hat" "$base_name" "$(date -u +%Y-%m-%d)" \
     > "$mnt/etc/quartermaster/image-release"
@@ -369,6 +371,8 @@ check "the logs rule runs as $service_user" "$(grep '^User=' "$mnt/etc/systemd/s
     "User=$service_user"
 check "the Wi-Fi scan rule is for $service_user" "$(grep -o 'subject\.user == "[^"]*"' \
     "$mnt/etc/polkit-1/rules.d/50-quartermaster-wifi-scan.rules")" "subject.user == \"$service_user\""
+check "the Home Wi-Fi rule is for $service_user" "$(grep -o 'subject\.user == "[^"]*"' \
+    "$mnt/etc/polkit-1/rules.d/51-quartermaster-wifi-join.rules")" "subject.user == \"$service_user\""
 check "the boot file is read before the app starts" "$(grep '^Before=' \
     "$mnt/etc/systemd/system/quartermaster-boot-config.service")" "Before=quartermaster@$service_user.service"
 check "radio helper accepts $service_user" "$(in_chroot python3 -I -c '

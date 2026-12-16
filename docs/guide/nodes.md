@@ -51,7 +51,7 @@ Other boards with one of these chips and 4 MB of flash or more may work too. An 
    - A board without the node firmware gets **Install**. This erases the board and takes about a minute.
    - A node you already have can choose **Update**, which keeps its settings, or **First install**, which erases it.
 4. A progress bar shows how far it is.
-5. When it is done, the board starts again as a node by itself. A board you have not added yet is offered right there: press **OK** to add it, and **My nodes** opens with it chosen. **Esc** leaves it for later. If it has not come back after 30 seconds, the screen says so: unplug it and plug it in again, and it shows up in **My nodes**. A node you already added needs nothing more.
+5. After the write is verified, Quartermaster waits for the node to start. A board you have not added yet is offered right there: press **OK** to add it, and **My nodes** opens with it chosen. **Esc** leaves it for later. If the automatic reset fails or the board has not appeared after 30 seconds, press RESET with BOOT released or reconnect the board. When it starts, it appears in **My nodes**.
 
 A node whose firmware is older than the one that came with Quartermaster shows **Old firmware**, and **Update firmware** on its own screen in **Node > My nodes**.
 
@@ -68,7 +68,7 @@ The [flasher web page](https://valleytechsolutions.github.io/Quartermaster/flash
 If you use the ESP32 tools yourself, write the merged image of the board's chip at offset 0, for example on an ESP32-C5:
 
 ```sh
-esptool.py --chip esp32c5 write_flash 0x0 quartermaster-node-1.2.1-esp32c5.bin
+esptool.py --chip esp32c5 write_flash 0x0 quartermaster-node-1.3.0-esp32c5.bin
 ```
 
 For an ESP32-C3, C6 or S3, use `esp32c3`, `esp32c6` or `esp32s3` and that chip's image. The images are in [docs/flasher](../flasher/): use the file without `-app` in its name. More details are in [firmware/README.md](../../firmware/README.md).
@@ -129,6 +129,18 @@ Press **OK** on a node in **Node > My nodes**:
 
 The Hardware screen has a card for each node with the channels it scans.
 
+## A Stamp-C5 on the top port
+
+The [CardConverter V2 integration plan](cardconverter-v2.md) covers the separate JustCallMeKoko C5 Flipper adapter target. Its UART routing and accessory profile are still under review; the Stamp-C5 option below does not establish converter compatibility.
+
+A Stamp-C5 can also be wired to the top port of the CardputerZero instead of USB, the way Evil-M5 wires its C5 slave: Stamp-C5 **G6** to the Cardputer's **TX** (G14), **G7** to its **RX** (G15), **5V** to **5V** and **GND** to **GND**. It needs node firmware 1.3.0 or newer. Flash it first over its USB-C port, then wire it.
+
+1. Set **Settings > Top port TX/RX** to **Stamp C5 node**. Quartermaster switches on the 5 V of the top port and talks to the Stamp-C5 at 115200 baud.
+2. It shows up as **New node found**, like a node on USB. Press **OK** to add it. Its screen says **on the top port**.
+3. To use it as the bridge to a cluster of wireless ESP32 nodes over ESP-NOW, open it in **Node > My nodes** and turn on **Hub for wireless nodes**, then add the wireless nodes as in [Wireless nodes](#wireless-nodes).
+
+The top port shares its UART with the Cap and the Grove port, so while it is set to **Stamp C5 node** a GPS on the cap or the Grove port is not used. A USB GPS works as before. Its firmware is updated over its USB-C port, not over the top port. The top port is slower than USB, so a busy cluster can report sightings later. Buffers are finite: sustained traffic can drop observations, which the node counts in its status reports.
+
 ## Wireless nodes
 
 Nodes do not have to be plugged in. One node stays on the Cardputer as the **hub**. Up to 17 more run on a battery or a USB charger and send what they hear to the hub by radio.
@@ -173,7 +185,7 @@ The hub also takes nodes of JustCallMeKoko's [ESP32 Dual Band Wardriver](https:/
 
 ## On a DIY Raspberry Pi
 
-Nodes work the same way on a Pi. Choose **Node**, the last item of the menu. Every node screen has its own layout on both HATs: the Node menu, **My nodes** with the state of each node, a node's screen, **Flash a node**, flashing with its progress bar, and adding a wireless node. Every step uses the joystick and **OK**, and **K2** goes back. When flashing ends and the board is back as a node, **OK** adds it and **K2** leaves it for later. To type a node's name, press **K3** for the keyboard on the screen. See [Typing in a text box on a Pi](wardrive.md#typing-in-a-text-box-on-a-pi). **K3** also offers **Pan details**, which shows the wider CardputerZero layout of the same screen.
+Nodes work the same way on a Pi. Choose **Node**, the last item of the menu. Every node screen has its own layout on both HATs: the Node menu, **My nodes** with the state of each node, a node's screen, **Flash a node**, flashing with its progress bar, and adding a wireless node. Every step uses the joystick and **OK**, and **K2** goes back. When flashing ends and the board is back as a node, **OK** adds it and **K2** leaves it for later. To type a node's name, hold **K3** for the keyboard on the screen. See [Typing in a text box on a Pi](wardrive.md#typing-in-a-text-box-on-a-pi). **K3** also offers **Pan details**, which shows the wider CardputerZero layout of the same screen.
 
 On a Zero, plug USB nodes, and the node that is the hub for wireless nodes, into the OTG hub. Wireless nodes need no USB port on the Pi.
 

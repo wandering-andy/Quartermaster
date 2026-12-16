@@ -411,23 +411,25 @@ def test_with_all_adapters_listen_off_the_wigle_log_is_byte_identical_and_one_ad
         assert a.read_bytes() == b.read_bytes()
 
 
-def test_every_listener_logs_what_it_hears_through_the_one_frame_reader(tmp_path):
+@pytest.mark.parametrize("usb_mode", [False, True])
+def test_every_listener_logs_what_it_hears_through_the_one_frame_reader(tmp_path, usb_mode):
     from tests.test_deepscan import wait
     adapters = [ALFA, AC1200, usb("wlan4", ["2.4", "5"], "mt76x2u"), BUILTIN]
     client = MultiClient(adapters)
-    drive = Wardrive({"deep_scan": True, "drive_alerts": False}, Gps(FIX), root=tmp_path, adapters=adapters,
+    drive = Wardrive({"deep_scan": True, "deep_scan_all": "usb" if usb_mode else "auto", "drive_alerts": False},
+                     Gps(FIX), root=tmp_path, adapters=adapters,
                      ble=NoBle(), fleet=Fleet, clock=lambda: NOW,
                      deep=lambda c: deepscan.DeepScan(c, connect=lambda: (client, "ready", ""), process=in_thread))
     drive.start()
     try:
-        assert len(drive.deep.listeners) == 2
+        assert len(drive.deep.listeners) == (3 if usb_mode else 2)
         start = drive.tracker.summary()["wifi"]
         client.send(on_air(beacon(bssid="AC:84:C6:00:00:21", ssid=b"Five", channel=0), 5745), freq=5745)
         client.send(on_air(beacon(bssid="AC:84:C6:00:00:22", ssid=b"Two", channel=4), 2427), freq=2427)
         assert wait(lambda: drive.tracker.summary()["wifi"] >= start + 2)
         status = drive.status()
-        assert len(status["deep"]["listeners"]) == 2 and status["deep"]["all"] is True
-        assert sum(1 for r in drive.radio_status() if r["method"] == "monitor") == 2
+        assert len(status["deep"]["listeners"]) == (3 if usb_mode else 2) and status["deep"]["all"] is True
+        assert sum(1 for r in drive.radio_status() if r["method"] == "monitor") == (3 if usb_mode else 2)
     finally:
         drive.stop()
 
@@ -666,7 +668,7 @@ def test_the_reset_ids_match_the_udev_rule_and_only_the_helper_gets_the_device_n
     rules = (PACKAGING / "70-quartermaster.rules").read_text()
     granted = set()
     for line in rules.splitlines():
-        if "GROUP=" in line:
+        if "GROUP=" in line and 'ATTR{idVendor}=="1a86", ATTR{idProduct}=="5512"' not in line:
             assert 'GROUP="quartermaster-usbreset"' in line and 'MODE="0664"' in line
             assert "RUN" not in line and "PROGRAM" not in line and "IMPORT" not in line
             vendor = line.split('ATTR{idVendor}=="')[1][:4]

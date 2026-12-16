@@ -21,6 +21,8 @@ Deep scan is **off** until you turn it on in **Settings > Deep scan**. It runs d
 
 - **Every network it hears goes into the log**, as the same kind of row a normal scan writes. A network also found by a normal scan still counts once. Deep scan only adds.
 - **Flock cameras from their probes.** Flock cameras send short "probe requests" as they hop between channels, even when they show no network of their own. A normal scan cannot hear these. A probe from a Flock address with the Flock fingerprint is medium evidence and alerts. Without the fingerprint it is a weak hint, unless the same sender is heard on two channels far apart (such as 1 and 6) within 3 seconds, as Flock cameras do when they hop. Then it alerts too.
+- **Cameras, doorbells, body cameras and drones that are Wi-Fi clients.** Many of them never show a network of their own: they join one, so a normal scan never hears them. Deep scan looks up the sender of every probe request and both ends of every data frame in the same maker prefixes a normal scan uses, and passes a match on by its address alone, at most every 2 seconds for each device. Random and locally administered addresses are never looked up.
+- **Pwnagotchis.** A Pwnagotchi's beacon carries its name and is a strong signature.
 - **Disconnect floods (deauth).** Any one of these, within 3 seconds, alerts as a deauth flood: 12 disconnect messages from one sender, or 6 messages "to everyone" from one sender, or 24 messages "to everyone" from any senders together. Both kinds of disconnect message count. After an alert, the next one waits at least 15 seconds. Such floods can be an attack that knocks people off their Wi-Fi.
 - **Drones over Wi-Fi.** Drones that send Remote ID in Wi-Fi beacons or Wi-Fi NAN frames are heard, with their ID and position, in Recon and Drive Alerts.
 - **More evidence for evil twins.** An evil twin is one network name that is open on one access point and protected on another, which can be a fake network set up to trick people. The evil twin check runs on every normal sweep, with or without Deep scan. Deep scan adds evidence to such an alert, such as the same access point heard on two channels at once, or both open and protected. On its own, this never alerts. Two access points from the same maker are never called twins.
@@ -38,6 +40,9 @@ A single listening adapter never listens on 6 GHz. With **All adapters listen** 
 
 ## Which adapter listens
 
+These rules describe the existing **Auto** and **Off** choices under **All adapters listen**. The **All USB** test
+option described below can also use the only tri-band adapter.
+
 - Never the built-in Wi-Fi.
 - Never an adapter that is connected to a network.
 - Never the only adapter that can scan 6 GHz.
@@ -54,6 +59,46 @@ With **Settings > All adapters listen** on **Auto** (the default), **Settings > 
 At the start of a drive, at most 3 adapters listen. Once Quartermaster has measured how much processor time reading their frames costs, the limit can rise to 6. Nodes do not count toward band coverage in this mode. The rest keep scanning normally. A listening adapter that drops out hands its channels to the others at once, and listens again 1.5 seconds after it is back.
 
 **Off** keeps one listening adapter. If you pick one adapter in **Monitor adapter**, only that adapter listens, whatever this setting says.
+
+### Automatic USB monitor mode
+
+Quartermaster 1.5.5 extends **All USB** under **All adapters listen** to all enabled channels. This optional mode remains experimental pending physical field acceptance.
+Stop the drive or Recon before changing these settings.
+
+1. Set **Deep scan** to **On**.
+2. Set **All adapters listen** to **All USB**.
+3. Leave **Monitor adapter** on **Auto** and **Listen pattern** on **Balanced**.
+4. Start a wardrive or Recon. Check **Hardware** for **MON** on the USB radios.
+
+Capable USB radios switch to passive monitor mode automatically when scanning starts or when plugged in during
+the session, including when no USB radio was connected at startup. The internal Wi-Fi stays in its original mode
+and remains available for internet access. A USB adapter connected to a network or carrying a default route is
+also preserved. Other USB devices, including GPS receivers, are unaffected.
+
+This option uses the Linux driver's reported monitor capability. Some drivers advertise the capability but
+refuse to start it. Quartermaster then resumes ordinary scanning and retries later. The Hardware screen shows
+the failure. Stop the drive or Recon to restore the USB radios to normal mode.
+
+The listening channels are divided between adapters to avoid duplicate work. All USB uses every enabled
+2.4, 5 and 6 GHz frequency reported by the kernel, including non-preferred 6 GHz channels. A missing channel
+report returns the adapter to ordinary scans. Disabled frequencies remain excluded. The special 6 GHz channel 2
+at 5935 MHz is also supported when enabled by the kernel.
+
+Each radio receives at most 64 steps per plan. When there are more channels, subsequent plans prioritize those
+not yet visited, so the end of the channel list is not permanently skipped. Two matching tri-band adapters can
+share a full channel sweep and alternate their channel assignments on successive rounds. Each antenna then has
+a chance to hear each channel. All USB uses full channel coverage even if **Listen pattern** was left on **Flock first**.
+CPU and power limits can return adapters to normal scanning.
+
+Full channel coverage describes the scheduled frequencies. It cannot guarantee every nearby network will be
+heard. A monitor radio listens on one channel at a time, and longer channel lists take more time to revisit.
+**Deep scan Off keeps ordinary network scanning on both adapters**, and may produce higher network counts.
+Keep that setting for a baseline drive and compare similar routes before adopting monitor mode. **Auto** uses
+the earlier combination of ordinary scanning and spare monitor adapters.
+
+Existing saved choices remain unchanged. **Auto** retains the previous combination of ordinary scans and spare
+monitor adapters. **Off** retains the previous single-monitor behavior. All USB is included in the 1.5.5
+CardputerZero and DIY downloads, with the physical field-test limits described above.
 
 ### When the processor gets busy
 

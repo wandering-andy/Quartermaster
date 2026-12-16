@@ -1,5 +1,109 @@
 # Changelog
 
+## 1.5.5
+
+- **Smoother CardputerZero alerts.** Ordinary alert tones use the speaker level confirmed in device testing, without extra output boost. Consecutive tones share a buffered player, preview changes fade smoothly, and opening the alert settings prepares previews in the background. Siren and Yelp retain their full sweeps. System volume and mute still apply; battery, storage and GPS warning levels are preserved.
+- **System clock and uploads.** Settings under Uploads shows clock health and warns when fresh GPS time differs by more than two minutes. With recording stopped, the user can confirm enabling network time and check whether synchronization succeeds. Certificate date errors stay visible for queued uploads, with a shortcut to System clock. Saved keys, logs and certificate verification are retained.
+- **Bluetooth status on Gh0st OS.** Hardware distinguishes the app's scanning preference from controller blocks reported by Linux. The user remains in control of OS radio settings.
+- **USB load advisory.** Settings offers estimated-load warnings at 1,000 mA (default) or 1,500 mA. Power guard, hub warnings and low-battery protection keep their existing behavior.
+- **Experimental full-channel USB monitoring.** With Deep scan On, All adapters listen set to All USB and Monitor adapter set to Auto, eligible USB adapters join passive monitoring during Wardrive or Recon, including hotplug. Every enabled 2.4, 5 and 6 GHz frequency reported by the kernel is scheduled, including non-preferred 6 GHz channels. Matching adapters share channels and alternate assignments across rounds. Internal Wi-Fi and adapters carrying a connection or default route keep their mode.
+- **Coverage and fallback.** Channel rounds stay within the helper limit and prioritize channels omitted from the previous round. Missing channel information or excessive CPU load returns full-channel monitoring to ordinary scanning. Recognize 5935 MHz as 6 GHz channel 2 when enabled by the kernel. Channel availability depends on the adapter, driver and configured country.
+- **Compatibility.** Deep scan remains off by default, and an upgrade preserves saved scanning preferences. The existing ordinary scanner remains available on every adapter. Full-channel monitoring requires field acceptance and can produce different network counts; no mode can guarantee hearing every network. CardputerZero and both Waveshare DIY packages share this version. Optional expansion boards, DIY rotation and HG support retain their platform boundaries and experimental status.
+
+## 1.5.5~rc6
+
+- **Full USB monitor coverage.** All USB schedules every enabled 2.4, 5 and 6 GHz frequency reported by each adapter, including non-preferred 6 GHz channels. Channel lists respect the kernel's enabled frequencies. Matching tri-band adapters share the work and alternate channel assignments so each antenna hears each channel over successive rounds.
+- **Bounded channel rotation.** A single radio rotates through any channels beyond the helper's 64-step limit. The next round prioritizes omitted channels. Missing channel information returns the adapter to ordinary scans. Heavy CPU load returns full-channel monitoring to normal scanning instead of restricting it to Flock channels.
+- **6 GHz channel 2.** Recognize its special 5935 MHz frequency in scan results and monitor beacons when the kernel enables it.
+- **Saved scanning preferences.** Deep scan Off continues to use the existing ordinary scanner on both USB adapters. Full-channel monitoring remains an optional test mode and cannot guarantee the same network counts. All USB always uses full coverage regardless of the saved Flock first preference. RC4 audio is retained.
+
+## 1.5.5~rc5
+
+- **Automatic USB monitor mode.** With Deep scan On, All adapters listen set to All USB and Monitor adapter on Auto, capable USB Wi-Fi adapters join passive monitoring during a wardrive or Recon, including the first adapter plugged in after scanning starts. The internal Wi-Fi and adapters carrying a connection or default route keep their existing mode.
+- **Driver capabilities.** All USB uses the kernel's monitor capability report. Refused starts return to ordinary scanning. Existing Auto and Off choices and saved settings are preserved.
+- **Channel sharing.** Two tri-band listeners divide the 2.4 GHz, 5 GHz and preferred 6 GHz listening channels between them. A single tri-band listener can cover those bands too. CPU and power limits remain active. Passive listening can yield different network counts from ordinary scans, especially outside preferred 6 GHz channels.
+- Includes the RC4 audio changes without further sound adjustments. This CardputerZero test package requires a physical radio test before store publication.
+
+## 1.5.5~rc4
+
+- **CardputerZero audio test.** Ordinary alert tones use a level calibrated on a built-in speaker with the launcher at 60%. The player applies no extra boost below that setting and limits the output above it. Some tones will be quieter than RC3. Battery, storage and GPS warning levels are unchanged.
+- **Playback timing.** Shorten the initial silence by 45 milliseconds and keep the audio pipe refillable during partial reads. Opening Alert me about prepares common previews in the background. Changing tones queues the preview before saving the choice.
+- The final package still needs a listening test on the device. The stores and DIY downloads are unchanged.
+
+## 1.5.5~rc3
+
+- **CardputerZero audio test.** Consecutive ordinary tones share a buffered player. Changing previews fades the previous sound and skips intermediate selections when browsing quickly. Battery and write failure warnings can still interrupt immediately.
+- **Yelp.** The four sweeps run together without the seven internal fades. Siren and the volume levels retain the RC2 settings.
+- If the audio backend cannot stream, the player retries with the previous WAV playback method. This preview requires an on-device listening test before release.
+
+## 1.5.5~rc2
+
+- **CardputerZero audio test.** Loud and Kinda loud now use lower peaks in previews, Drive Alerts and Recon. Siren keeps both sweeps and uses a smoother sound on those two steps.
+- **Speaker volume.** Quartermaster limits automatic gain on ordinary alerts. Low system volume can make these tones quieter. The fallback player now matches the full-volume target and follows the system volume below that. Battery, storage and GPS warning sounds retain their previous levels.
+- Includes the RC1 changes below. This preview leaves the stable release, stores and DIY downloads unchanged. Built-in speaker testing is still needed.
+
+## 1.5.5~rc1
+
+- **CardputerZero test release.** The stores and DIY downloads remain on their existing releases.
+- **System clock.** Compare the device and GPS dates in Settings under Uploads. An amber **TIME!** flags a difference over two minutes with a fresh GPS timestamp. Press **R** to recheck. With recording stopped, confirm **Enable** to ask the OS to turn on network time. A successful request and a synchronized clock are shown separately.
+- **Upload recovery.** Certificate date errors stay visible for queued logs. On CardputerZero, press **I** in Logs, Sites or Keys to open System clock. Verification stays enabled and a failed upload can be retried.
+- **USB load warning.** Choose 1,000 mA (default) or 1,500 mA in Settings under Scanning. This changes the advisory for estimated load. Power guard, hub warnings and low-battery protection stay active as configured.
+- **Alert playback.** Start the audio worker at normal priority before the background alert worker starts. This addresses a cause of skips under load. Loud playback still needs testing on the built-in speaker.
+- **Gh0st OS.** Hardware distinguishes Bluetooth settings and controller blocks when Linux reports them. No radio is switched on automatically.
+
+## 1.5.4
+
+- **CardputerZero expansion boards.** Settings now offers optional BabelFin, CardConverter V2 and PALPack profiles. Standard remains the default. Board selection applies next launch, shared connector uses are reserved explicitly, and host power is controlled manually. Existing Standard-mode preferences are retained.
+- **PALPack on CardputerZero.** Use an existing USB ESP32-C5 Quartermaster Node with GPIO GPS. GPS access checks the hardware UART, routing, power and kernel-console ownership; a lost route invalidates the fix. Verify the assembled board's jumper and USB/header power arrangement before connecting it. PALPack is not available on the DIY profiles.
+- **Waveshare display rotation.** Both DIY displays offer 0, 90, 180 and 270 degrees in Settings. The picture keeps its native resolution and GPIO joystick directions follow it. USB keyboard arrows keep their normal meaning. CardputerZero has no rotation change.
+- **HG HAT on Raspberry Pi Zero 2 W.** An optional Waveshare DIY profile reads battery percentage, voltage, charging, external power and USB mode. Existing USB GPS and radio discovery remain in use; the guide explains I2C permissions and RTC setup. The implementation does not change USB roles, schedule RTC wake or command a power cut. Normal Linux shutdown is still required.
+- **Compatibility and validation.** Existing recording protection, alerts, radio modes, logging, nodes and uploads remain available. HG and rotation drivers are excluded from the CardputerZero package. Automated regression, package, store-policy and display checks cover the changes; physical expansion-board, power, GPS, RTC and display acceptance remains pending. The new board profiles are experimental and opt-in.
+
+## 1.5.3
+
+- **Validation.** Automated regression, packaging and simulated radio/display checks passed. Physical message exchange, receiver power/recovery and Gh0st/Waveshare behavior still need confirmation on the connected hardware.
+
+- **LoRa messaging.** Radio > LoRa now has Messaging, Mesh nodes, Packets and Radio device. Messaging selects a single public Meshtastic or MeshCore network and stays on it for replies. Discovery can still alternate networks. Message content remains in memory and is cleared when the screen closes.
+- **Choose the LoRa radio.** Auto keeps the cap-first behavior. Cap only and USB only let you choose which hardware to use; USB only never falls back to the cap when a stick is unplugged. The choice is saved and can only change outside a wardrive. The cap's GPS and top-port protection remain independent.
+- **MeshCore without GPS time.** Chat can use the system clock when the OS confirms internet time synchronization. The check is asynchronous and bounded. An unset clock still blocks MeshCore sending; wardrive location and time requirements are unchanged.
+- **SDR spectrum check.** Radio > Spectrum offers short, receive-only band checks using RTL-SDR or a HackRF-compatible USB receiver, including HackRF Pro in compatible USB mode. Checks use the existing tool manager, stop for collection, and show relative signal levels. HackRF tools are optional; see the [radio guide](docs/guide/radio-1.5.3.md).
+- **LoRa test coverage.** CI now installs the encryption library so encryption-dependent tests run on both supported Python versions.
+
+- **Protected warning sounds.** Quiet leaves battery, storage and GPS warnings available. A stopped or silenced ordinary sound cannot start after slow preparation, and temporary playback or cache failures retry within the sound's original deadline. Custom sounds and CardputerZero speaker tuning are preserved.
+- **System alerts.** A running wardrive warns about low space, read-only storage and log write failures on every screen. After the first GPS fix, it also reports a sustained loss and a stable return. Settings has separate sound switches for storage and GPS.
+- **CardputerZero low battery warning.** At 5 % or less off the charger, a loud alarm sounds and Quartermaster immediately saves and stops the wardrive. The warning shows whether a log was saved. Plug in or charge above 5 % to start another drive. The DIY images keep their existing battery behavior.
+- **Waveshare controls.** Both DIY displays now use a two-column Home menu. Press the joystick or K1 to select, K2 to go back and K3 to return Home. Hold K3 for actions, including **Check controls** on Home. Returning Home keeps an active drive running.
+- **RaspyJack on a DIY Pi.** Compatible launchers can keep the display and buttons open while Quartermaster runs, preserving the screen orientation and button map. Standalone launches still use the HAT directly.
+- **Account settings.** Replacing a saved account file refreshes the cached settings even when the file timestamp has not changed.
+- **MeshCore in Brazil.** A wardrive can receive the 923.125 MHz public channel, as verified on one Cap LoRa-1262. The cap's published range ends at 923 MHz, so this channel remains receive-only and reception may vary by unit. See [LoRa mesh: Meshtastic and MeshCore](docs/guide/aircraft-and-lora.md#lora-mesh-meshtastic-and-meshcore).
+- On Gh0stOS, an active wardrive or radio screen keeps the foreground app awake so screen sleep does not pause collection. The hold ends when the activity ends or Quartermaster exits.
+- Added a USB-only or built-in Bluetooth radio choice for wardriving and Recon. Auto keeps the existing choice, and attached nodes continue to scan independently.
+
+## 1.5.2
+
+- Optimized detection.
+
+## 1.5.1
+
+- Optimized detection.
+- Experimental R36MAX Ports build for ROCKNIX with gamepad controls, a square Recon layout, and the startup animation.
+
+## 1.5.0
+
+- **A report for every wardrive.** In **Logs**, open a wardrive and press **R**. Five pages, as on the Analyze page of Quartermaster Desktop: a grade from **A** to **F** for the Wi-Fi security you drove past, the networks by kind of security, the bands, busiest channels and signal steps, the drive with its distance, time and speeds, and what stands out in plain sentences. The log is read once in the background, never while a wardrive or Recon runs, so it never slows a scan. See [The report of a log](docs/guide/wardrive.md#the-report-of-a-log).
+- **Uploads is part of Logs.** The line over the list of logs says how the uploads stand, **U** uploads now and **S** opens the upload sites, with each site's key and what it took. The summary of a wardrive sends with **U**. See [Uploads on the Logs screen](docs/guide/uploads.md#uploads-on-the-logs-screen).
+- **Radio on the menu.** The tile where Uploads was, with the key **A**, opens **Radio**. With an RTL-SDR stick plugged in, **Aircraft** opens the aircraft viewer straight from the menu. It still opens from Hardware too.
+- **LoRa in Radio.** With the Cap LoRa-1262 fitted, **Radio > LoRa** shows the Meshtastic and MeshCore nodes, the public chat and the packets as they are heard, with each node's name, hops, signal and details. Outside a wardrive it listens while the screen is open and keeps nothing, and **L** chooses what to: everything in turn, or only Meshtastic LongFast, Meshtastic LongTurbo or MeshCore, to hear every message on it. During a wardrive it only shows what the wardrive already hears, so nothing is slowed. See [LoRa in Radio](docs/guide/aircraft-and-lora.md#lora-in-radio).
+- **Send a public message.** In the chat of **Radio > LoRa**, press **S** to send a message on Meshtastic LongFast, Meshtastic LongTurbo or MeshCore's Public channel. Sending is off until you turn it on, and nothing is ever sent by itself. The chat shows your message as **Sending**, **Sent**, and **Repeated by** with the number of relays heard passing it on. Quartermaster makes a node name for the Cardputer, which you can change, and keeps to your country's power and airtime limits. A wardrive never sends. See [Sending a message](docs/guide/aircraft-and-lora.md#sending-a-message).
+- **Stick in Radio.** **Radio > Stick** says which RTL-SDR stick is plugged in, with its serial number and whether it is an RTL-SDR Blog V4, and who is using it. **T** checks the stick for 5 seconds and says whether it is healthy or what is wrong. **M** measures how far off its clock runs, and **S** keeps that as the correction. A check never runs during a wardrive, Recon or a fox hunt, and a wardrive started during one waits until the stick is let go. See [The stick itself](docs/guide/aircraft-and-lora.md#the-stick-itself).
+- **Listen in Radio.** **Radio > Listen** plays one frequency through the speaker with an RTL-SDR stick: FM radio, the airband, the air emergency channel, weather radio, marine VHF, walkie-talkies and 2 m ham radio as presets for your country, or any frequency from 24 to 1766 MHz that you type. **Z** and **C** tune, **F** and **X** set the squelch, a bar shows the level, and **R** records what you hear to a WAV file in `quartermaster/listen`. On a DIY Pi flashed with the 1.5.0 image, your login reads them in `~/quartermaster/listen`, as it reads your logs. Listen is receive only. It never plays during a wardrive, Recon or a fox hunt, and a wardrive started while it plays waits until the stick is let go. See [Listen](docs/guide/aircraft-and-lora.md#listen).
+- **A LoRa wardrive.** **W** on **Radio > LoRa** starts a wardrive that logs mesh nodes alone. Wi-Fi and Bluetooth are not scanned on it, no other radio is started, and your settings stay as they are. It saves and uploads the same mesh files as any wardrive. See [A LoRa wardrive](docs/guide/aircraft-and-lora.md#a-lora-wardrive).
+- **Alert tones you can hear.** Alert tones used to follow the CardputerZero's speaker volume, so at 60 % a Loud alert played at about a fifth of its level. Now **Settings > Tone volume** decides alone: **Loud** is the most the speaker gives, **Kinda loud** sounds 70 % as loud, **Medium** 45 %, **Quiet** 20 %, and **Silent** shows alerts with no tone.
+- **Recon sounds each kind's own tone.** Every kind with a tone in **Alert me about** plays that tone in Recon too, with its mute. The Recon beep is now as loud as the other tones.
+- **A fox hunt that is not always hot.** The heat levels used to sit so low that anything in the same room read **VERY HOT** or **HOLY MOLY!** Now **HOLY MOLY!** begins where a usual device reads from about a meter away, every level under it is 8 dB, about twice as far, and a USB adapter's louder readings are brought to the built-in radio's scale first. Once a hunt has its first few readings a single odd reading never moves a level, and the meter no longer jumps when another radio takes over. After one close pass the top level means back at that spot, however loud the device is. **+** and **-** move the whole scale by hand, and **D** shows where it stands. See [Fox hunt](docs/guide/alerts.md#fox-hunt).
+- **Fox hunt beeps you can hear.** The beeps no longer follow the speaker volume: **Loud** is the most the speaker gives, as with the alert tones. The fanfare plays once **HOLY MOLY!** has held for a second, once for each time you get there.
+- **The Bluetooth counter says when the scan stops.** The wardrive counter shows **BLUETOOTH OFF** when the built-in Bluetooth scan has stopped, and **BT: NODES ONLY** while your nodes still report Bluetooth devices. Bluetooth scanning itself is unchanged.
+
 ## 1.4.23
 
 - **Fox hunt.** In Recon, pick a device and press **H**, or open its details and press **OK**. Recon stops and every radio that can hear that device listens for it alone, and a new screen shows how close you are on a heat scale: **VERY COLD**, **COLD**, **WARM**, **WARMER**, **HOT**, **VERY HOT** and **HOLY MOLY!** Every level has its own look, from falling snow to flames and a flashing frame when you are right on top of it. A gauge, an arrow over the scale and the last 30 seconds of signal show the smaller steps, and the strongest signal so far is kept, with how far away and in which direction you heard it best when there is a GPS fix.

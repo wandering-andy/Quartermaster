@@ -26,9 +26,10 @@ from quartermaster.modes.engine import Wardrive
 from quartermaster.modes.recon_engine import Recon
 from quartermaster.nodes import biscuit, jcmk
 from quartermaster.nodes.esp32 import NodeManager
-from quartermaster.online import accounts, stats, uploads
+from quartermaster.online import accounts, homewifi, stats, uploads
 from quartermaster.radio import deepscan
-from quartermaster.system import config
+from quartermaster.system import config, powerguard
+from quartermaster.system.clock_health import ClockStatus
 from quartermaster.ui import gfx, screens, splash
 from quartermaster.ui.app import App, FlashJob
 from quartermaster.ui.keys import ScriptedInput
@@ -55,7 +56,7 @@ HAT_TILES = ("menu", "settings", "wardrive", "confirm", "hardware")
 HAT_SLOT, HAT_GAP, HAT_LABEL = 256, 2, 19
 HAT_GROUND = (24, 32, 40)
 DIY = ("menu", "wardrive", "actions", "stop", "stop-no-save", "alert", "hardware", "settings", "logs", "stats",
-       "stats-wigle", "stats-wdgwars", "stats-wardrift", "keys", "phone-setup", "keyboard", "aircraft",
+       "stats-wigle", "stats-wdgwars", "stats-wardrift", "keys", "phone-setup", "home-wifi", "keyboard", "aircraft",
        "aircraft-detail", "aircraft-route", "recon", "about", "node-menu", "biscuit", "biscuit-node", "jcmk",
        "jcmk-pairing", "jcmk-node", "nodes", "node-detail", "flashing", "flashed", "pairing")
 NODE_SECONDS = 754
@@ -167,6 +168,17 @@ class Listening(deepscan.DeepScan):
         self.listeners = {}
 
 
+def _guard(cfg):
+    """Power guard with one USB adapter and a USB GPS plugged in, whatever is plugged into the machine that draws the
+    pictures."""
+    usb = Path(tempfile.mkdtemp(prefix="quartermaster-shots-usb-"))
+    for port, vendor, product, kind in (("1-1.2", "0e8d", "7961", "ef"), ("1-1.3", "10c4", "ea60", "00")):
+        (usb / port).mkdir()
+        for name, text in (("idVendor", vendor), ("idProduct", product), ("bDeviceClass", kind)):
+            (usb / port / name).write_text(text + "\n")
+    return powerguard.PowerGuard(cfg, sys_usb=usb, sys_net=usb / "net")
+
+
 def sample_stats(saved, signed_in=True):
     """Stands in for the three sites: every site has answered a moment ago, signed in to Wardrift unless signed_in
     is False. A question is answered here with the same numbers and never reaches a site."""
@@ -185,6 +197,95 @@ def sample_stats(saved, signed_in=True):
     return held
 
 
+def spectrum_pages(app, shot):
+    """Spectrum controls and sample measurements; no receiver or external program is opened."""
+    from quartermaster.sdr import runner
+    from quartermaster.ui.spectrum_screens import Spectrum
+    screen = Spectrum()
+    app.push(screen)
+    shot("spectrum")
+    screen.device = {"kind": "hackrf", "label": "HackRF Pro", "serial": "0" * 32, "port": "1-1"}
+    screen.band = screen._scan_band = "915"
+    screen.job = runner.Job("spectrum", [], 8)
+    screen.job.state = runner.DONE
+    screen.job.out = "2026-12-13,12:00:00,910000000,911000000,250000,20,-72.2,-45.1,-68.4,-70.0\n"
+    shot("spectrum-results")
+    app.pop()
+
+
+def lora_pages(app, shot):
+    """LoRa in Radio, with the nodes and packets its own listening has heard: the list, the packets and one node."""
+    from types import SimpleNamespace
+    if app.square:
+        return                                              # the LoRa cap only fits the Cardputer
+    absent, app.cap = app.cap, FakeCap()
+    press(app, "DOWN", "ENTER")
+    shot("lora-menu")
+    press(app, "DOWN", "ENTER")
+    live, feed = app.lora, app.lora_feed
+    assert live is not None, "the LoRa screen did not start listening"
+    deadline = time.monotonic() + 5
+    while live.state != mesh.LISTENING and time.monotonic() < deadline:
+        time.sleep(0.01)
+    profiles = {profile.protocol: profile for profile in live.plan}
+    now, tick = live.clock(), feed.clock
+    for i in range(9):
+        packet, rssi, snr = MeshNodes.HEARD[i % 3]
+        packet = dict(packet, node=packet["node"][:-1] + str(i))
+        if i > 2:
+            packet.update(name="%s %d" % (packet["name"], i // 3 + 1), short_name="")
+        age = 412 - i * 47
+        with live._lock:
+            live.mesh.hear(packet, rssi - i, snr, now - age, None)
+        feed.clock = lambda age=age: tick() - age
+        raw = bytes([0x11]) + bytes(40) if packet["network"] == "meshcore" else bytes(40)
+        feed(SimpleNamespace(profile=profiles.get(packet["network"]), mesh=live.mesh), raw, rssi - i, snr, packet)
+    for age, network, packet in (
+            (95, "meshtastic", {"network": "meshtastic", "node": "1a2b3c40", "id": "a", "hops": 0,
+                                "text": "Anyone on the hill tonight?"}),
+            (61, "meshcore", {"network": "meshcore", "sender": "Ridge", "id": "b", "hops": 2,
+                              "text": "Copy, 5 by 5 from the ridge"}),
+            (18, "meshtastic", {"network": "meshtastic", "node": "0badcaf1", "id": "c", "hops": 1,
+                                "text": "Net at 8 tonight on LongFast"})):
+        feed.clock = lambda age=age: tick() - age
+        feed(SimpleNamespace(profile=profiles.get(network), mesh=live.mesh), bytes([0x15]) + bytes(40), -97.0, 5.5,
+             packet)
+    # A message of our own, sent and repeated by two relays, under a made-up name that no file is written for.
+    from quartermaster.lora import sending, session as lora_session
+    sender = sending.Sender(lambda: app.cfg, feed)
+    sender.identity = {"version": 1, "meshtastic": {"node": "5ca1ab1e", "long_name": "Quartermaster ab1e",
+                                                    "short_name": "ab1e"}, "meshcore": {"name": "QM-7c21"}}
+    held, app.lora_sender = app.lora_sender, sender
+    sending_was, app.cfg["lora_tx"] = app.cfg.get("lora_tx", False), True
+    feed.clock = lambda: tick() - 9
+    feed.sent(lora_session.Said(feed.clock(), "meshtastic", "Quartermaster ab1e", "On the ridge road, heading north",
+                                "", None, None, None, "mine-1", True))
+    feed.mark("mine-1", lora_session.SENT, "sent")
+    with feed._lock:
+        feed._status["mine-1"][2].update({b"B", b"C"})
+    feed.clock = tick
+    live.packets = 12
+    press(app)
+    shot("lora")
+    press(app, "TAB")
+    shot("lora-chat")
+    press(app, "S")
+    shot("lora-send")
+    press(app, "ENTER")
+    app.screen.value = "Net check from the car park"
+    press(app)
+    shot("lora-compose")
+    press(app, "ESC")
+    app.cfg["lora_tx"], app.lora_sender = sending_was, held
+    app.lora_arm()
+    press(app, "TAB")
+    shot("lora-packets")
+    press(app, "TAB", "ENTER")
+    shot("lora-node")
+    press(app, "ESC", "ESC", "UP")
+    app.cap = absent
+
+
 def stats_pages(app, shot, sign_in=True):
     """The four Stats pages, opened from the menu, and the Wardrift page before anyone has signed in."""
     app.open("Stats")
@@ -199,6 +300,33 @@ def stats_pages(app, shot, sign_in=True):
         shot("stats-sign-in")
         app.stats = held
     app.home()
+
+
+class ClockPicture:
+    """Keep the sample settings independent of the host's time service."""
+
+    def status(self, *, refresh=False):
+        return ClockStatus(ntp=True, synced=True, checked=0)
+
+
+class HomeWifiPicture:
+    """Home Wi-Fi for the pictures: made-up networks, read at once, and nothing ever joined or asked of the real
+    Wi-Fi."""
+
+    busy, result = "", None
+    view = {"status": {"state": "connected", "ssid": "Black Pearl", "address": "192.168.4.27"}, "allowed": True,
+            "networks": [{"ssid": "Black Pearl", "signal": 92, "security": homewifi.PERSONAL, "ghz": 5},
+                         {"ssid": "Tortuga Tavern", "signal": 71, "security": homewifi.PERSONAL, "ghz": 2},
+                         {"ssid": "Port Royal Free", "signal": 58, "security": homewifi.OPEN, "ghz": 2},
+                         {"ssid": "Navy Yard", "signal": 40, "security": homewifi.ENTERPRISE, "ghz": 5}],
+            "saved": [{"ssid": "Black Pearl", "ours": True, "path": "/1"},
+                      {"ssid": "Shipwright Cove", "ours": True, "path": "/2"}]}
+
+    def refresh(self, force=False):
+        pass
+
+    def take_result(self):
+        return None
 
 
 def build(root, display=None, theme="dark"):
@@ -222,7 +350,7 @@ def build(root, display=None, theme="dark"):
     nodes = NodeManager(cfg, bus.factory, sys_tty, dev, by_id, clock=clock, threads=False)
     app = App(display or Display(), ScriptedInput(), gps, cfg, root=root, splash=False, nodes=nodes,
               wardrive=lambda c, g: Wardrive(c, g, root=root, adapters=ADAPTERS, ble=Ble(BLUETOOTH), fleet=Fleet,
-                                             clock=lambda: next(ticks)),
+                                             guard=_guard, clock=lambda: next(ticks)),
               recon=recon, uploader=uploader, hw=Hardware(), accounts_path=root / "accounts.json",
               config_path=root / "config.json", setup=Site, cap=FakeCap(sx1262.ABSENT),
               tester=lambda service, saved: uploads.Outcome(uploads.DONE, "Signed in to %s as blackbeard"
@@ -230,6 +358,9 @@ def build(root, display=None, theme="dark"):
               stats=sample_stats(KEYS))
     uploader.active = app.active_log
     app.bus = bus
+    app._home_wifi = HomeWifiPicture()
+    if app.clock_health is not None:
+        app.clock_health = ClockPicture()
     return app
 
 
@@ -417,6 +548,9 @@ def diy(root):
         shot("keys")
         press(app, "ENTER")
         shot("phone-setup")
+        app.push(screens.HomeWifi())
+        shot("home-wifi")
+        app.pop()
         press(app, "ESC", "DOWN", "ENTER")
         app.keyboard.type("AID0f1e2d3c")
         press(app, "TAB", "RIGHT", "RIGHT", "RIGHT")
@@ -523,8 +657,8 @@ def flagged(app):
     r.unseen_alerts = 1
 
 
-FOX_LEVELS = (-88, -78, -70, -62, -54, -45, -34)
-FOX_CLOSE = -19
+FOX_LEVELS = (-88, -70, -62, -54, -46, -38, -29)
+FOX_CLOSE = -15
 # A walk that starts off to the south-west, heads north, turns east past the device and comes back to it.
 FOX_WALK = (lambda n: 0.0000135 * min(n, 60) - 0.0000045 * max(0, n - 80) - 0.0009,
             lambda n: 0.0000045 * n + 0.0000080 * max(0, n - 60) - 0.0007)
@@ -567,6 +701,77 @@ def fox_hunt(app, shot):
     app.fox_factory = factory
 
 
+def listen_page(app, shot):
+    """Listen in Radio, playing marine channel 16. No program is started for it: the picture is of the screen, with
+    what a radio would tell it filled in by hand. Starts and ends on the Radio list."""
+    from quartermaster.sdr import listen as radio
+    from quartermaster.sdr import runner
+    from quartermaster.ui import radio_screens
+    absent = not hasattr(app.hw, "sdr")
+    before, factory, told = getattr(app.hw, "sdr", None), app.stick_factory, app.cfg.get("listen_told")
+    tool, app.sticks = app.sticks, None
+    app.hw.sdr = [{"usb_id": "0bda:2838", "label": "RTLSDRBlog Blog V4", "port": "1-1.3"}]
+    app.stick_factory = lambda: runner.Broker(which=lambda name: None, rest=0.0)
+    app.cfg["listen_told"] = True
+    app.screen.index = [entry[0] for entry in radio_screens.entries(app)].index("listen")
+    press(app, "ENTER")
+    screen = app.screen
+    if isinstance(screen, radio_screens.RadioMenu):
+        app.toast_until = 0             # this machine cannot play it: there is no screen to show
+    else:
+        deadline = time.monotonic() + 10
+        while (screen.job is not None or app.sticks is not None and app.sticks.holder) and                 time.monotonic() < deadline:
+            app.step(0.01)
+        screen.preset(radio.band("marine", screen.country))
+        screen.squelch, screen.failed = 3, ""
+        screen.session = radio.Session(screen.want(app), screen.squelch, screen.volume)
+        screen.session.view = radio.View(radio.PLAYING, screen.hz, screen.mode, 0.78, True, "auto", "", None)
+        screen.job = runner.Stream(radio.NAME, lambda hold: "")
+        screen.job.state = runner.RUNNING
+        steady(app)
+        shot("listen")
+        screen.job = None
+        press(app, "ESC")
+    if app.sticks is not None:
+        app.sticks.close()
+    app.sticks, app.stick_factory = tool, factory
+    app.cfg["listen_told"] = told
+    app.cfg.update(listen_hz=0, listen_mode="wfm", listen_band="", listen_step=0, listen_squelch=0)
+    app.screen.index = 0
+    if absent:
+        del app.hw.sdr
+    else:
+        app.hw.sdr = before
+    steady(app)
+
+
+def stick_page(app, shot):
+    """Stick in Radio, after a check and a clock measurement of a healthy RTL-SDR Blog V4. Starts and ends on the
+    Radio list, and leaves the stick as unplugged as it found it."""
+    from quartermaster.sdr import check
+    from quartermaster.system import sticks
+    from quartermaster.ui import radio_screens
+    absent = not hasattr(app.hw, "sdr")
+    before = getattr(app.hw, "sdr", None)
+    port = "1-1.3"
+    app.hw.sdr = [{"usb_id": "0bda:2838", "label": "RTLSDRBlog Blog V4", "port": port}]
+    app.screen.index = [entry[0] for entry in radio_screens.entries(app)].index("stick")
+    press(app, "ENTER")
+    screen = app.screen
+    screen.stick(app)
+    screen.facts = {port: sticks.Stick(port, "0bda:2838", "RTLSDRBlog", "Blog V4", "00000001", "")}
+    screen.checks[port] = (check.OK, "Good. No samples lost in 5 s.", "Rafael Micro R828D, 29 gains to 49.6 dB")
+    screen.clocks[port] = (check.OK, "The stick runs +1 ppm off.", 1)
+    shot("stick")
+    press(app, "ESC")
+    app.screen.index = 0
+    if absent:
+        del app.hw.sdr
+    else:
+        app.hw.sdr = before
+    steady(app)
+
+
 def plug_in_stick(app):
     """An RTL-SDR stick plugged in, with rtl_adsb installed."""
     app.hw.sdr = [{"usb_id": "0bda:2838", "label": "RTL2838UHIDIR", "port": "1-1.3"}]
@@ -577,7 +782,7 @@ def wait(app, root, shot):
     """A wardrive started before the GPS has a fix, and stopped before it gets one."""
     factory = app.wardrive_factory
     app.wardrive_factory = lambda c, g: Wardrive(c, g, root=root, adapters=ADAPTERS, ble=Ble(BLUETOOTH), fleet=Fleet,
-                                                 clock=lambda: NOW)
+                                                 guard=_guard, clock=lambda: NOW)
     app.gps.fix = {"valid": False, "source": "CP210x USB GPS (/dev/ttyUSB0)", "satellites": 3, "status": "no_fix",
                    "age_seconds": 0.4}
     press(app, "W")
@@ -597,7 +802,7 @@ def fly(app, root, shot):
     app.cfg["adsb"] = True
     plug_in_stick(app)
     app.wardrive_factory = lambda c, g: Wardrive(c, g, root=root, adapters=ADAPTERS, ble=Ble(BLUETOOTH), fleet=Fleet,
-                                                 clock=lambda: next(ticks), receiver=Aircraft)
+                                                 guard=_guard, clock=lambda: next(ticks), receiver=Aircraft)
     app.home()
     press(app, "W")
     app.drive.tracker.counts["BLE"] = 187
@@ -670,7 +875,7 @@ def deep_scan(app, root, shot):
                 dict(ADAPTERS[2])]
     app.cfg.update(deep_scan=True, radio_tuning=True)
     app.wardrive_factory = lambda c, g: Wardrive(c, g, root=root, adapters=adapters, ble=Ble(BLUETOOTH), fleet=Fleet,
-                                                 clock=lambda: next(ticks), deep=Listening)
+                                                 guard=_guard, clock=lambda: next(ticks), deep=Listening)
     shown = app.hw.adapters
     app.hw.adapters = [adapters[0], dict(adapters[1], interface="qmmon0"), adapters[2]]
     app.home()
@@ -691,8 +896,8 @@ def listen(app, root, shot):
     ticks = iter(range(NOW + 14400, NOW + 10 ** 7, 3))
     app.cap = FakeCap()
     app.wardrive_factory = lambda c, g: Wardrive(c, g, root=root, adapters=ADAPTERS, ble=Ble(BLUETOOTH), fleet=Fleet,
-                                                 clock=lambda: next(ticks), receiver=Aircraft, cap=app.cap,
-                                                 listener=MeshNodes)
+                                                 guard=_guard, clock=lambda: next(ticks), receiver=Aircraft,
+                                                 cap=app.cap, listener=MeshNodes)
     app.home()
     press(app, "W")
     app.drive.tracker.counts["BLE"] = 187
@@ -798,8 +1003,24 @@ def tour(app, root, shot):
     shot("logs")
     press(app, "ENTER")
     shot("log-detail")
-    press(app, "ESC", "ESC", "U")
+    press(app, "R")
+    report = app.screen
+    report.notice(app)
+    if report.worker is not None:
+        report.worker.join(10)
+    press(app)
+    shot("report")
+    for name in ("report-security", "report-signal", "report-drive", "report-findings"):
+        press(app, "RIGHT")
+        shot(name)
+    press(app, "ESC", "ESC", "S")
     shot("uploads")
+    press(app, "ESC", "ESC", "A")
+    shot("radio")
+    lora_pages(app, shot)
+    spectrum_pages(app, shot)
+    listen_page(app, shot)
+    stick_page(app, shot)
     stats_pages(app, shot)
     press(app, "S", "UP", "UP")
     shot("settings-keys")
@@ -821,9 +1042,41 @@ def tour(app, root, shot):
     shot("hardware")
     press(app, "ESC", "S")
     shot("settings")
+    from quartermaster.system.topboard import TopBoard
+    from quartermaster.ui.screens.topboard import TopBoardStatus
+    previous_board = app.top_board
+    previous_choice = app.cfg.get("top_board", "standard")
+    previous_module = app.cfg.get("top_module", "none")
+    sample_switch, sample_power = root / "sample-top-route", root / "sample-top-power"
+    sample_switch.write_text("0")
+    sample_power.write_text("0")
+    app.top_board = TopBoard("babelfin", switch=sample_switch, supply=sample_power)
+    app.cfg["top_board"] = "babelfin"
+    app.cfg["top_module"] = "none"
+    app.push(TopBoardStatus())
+    shot("top-board")
+    app.cfg["top_board"] = "standard"
+    shot("top-board-pending")
+    app.top_board.error = "Cannot select GPIO routing"
+    sample_switch.write_text("255")
+    shot("top-board-error")
+    app.top_board = TopBoard("babelfin", module="c5-node", switch=sample_switch, supply=sample_power)
+    sample_switch.write_text("0")
+    app.cfg.update(top_board="babelfin", top_module="c5-node")
+    shot("top-board-node")
+    app.top_board = TopBoard("palpack", switch=sample_switch, supply=sample_power)
+    app.cfg["top_board"] = "palpack"
+    shot("top-board-palpack")
+    app.pop()
+    app.top_board = previous_board
+    app.cfg["top_board"] = previous_choice
+    app.cfg["top_module"] = previous_module
     press(app, "ENTER")
     shot("picker")
     press(app, "ESC")
+    app.push(screens.HomeWifi())
+    shot("home-wifi")
+    app.pop()
     app.screen.index = next(i for i, item in enumerate(app.screen.items) if item[0] == "ignore")
     press(app, "ENTER")
     shot("ignore-list")

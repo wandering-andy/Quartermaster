@@ -23,11 +23,13 @@ Defaults are shown in **bold**.
 | USB hub power | **Auto**, Hub has power | Pick Hub has power if your USB hub has its own power supply plugged in, even if the hub says it does not. |
 | Weakest signal kept | **Everything**, -90 dBm, -85 dBm, -80 dBm, -70 dBm | Ignores sightings weaker than this. (dBm is signal strength: -50 is strong, -90 is weak.) |
 | Bluetooth scan | **On**, Off | Logs Bluetooth LE and classic devices. |
+| Bluetooth radio | **Auto**, USB only, Built-in only | Picks the BlueZ controller for wardriving and Recon. Nodes use their own Bluetooth radios. |
 | Random BLE addresses | **Log**, Skip | Phones change their Bluetooth address often. Skip keeps logs smaller. |
 | Bluetooth check | 0.5 s, **1 s**, 2 s, 5 s | How often Bluetooth results are read. |
 | Aircraft (ADS-B) | **Auto**, On, Off | Logs aircraft with an RTL-SDR stick. Auto listens when one is plugged in. See [Aircraft](aircraft-and-lora.md). The [aircraft viewer](aircraft-and-lora.md#aircraft-viewer) on the Hardware screen works with any choice when no wardrive runs. |
 | LoRa mesh | **Auto**, On, Off | Logs Meshtastic and MeshCore nodes with a Cap LoRa-1262. Auto listens when one is found. |
 | Country | **United States**, 43 other countries, or Anywhere else | Where you are. Nodes use the Wi-Fi channels, and the cap the LoRa band, allowed there. |
+| USB load warning | **1,000 mA**, 1,500 mA | Sets the warning for the estimated total USB draw on CardputerZero. The port capacity, hub warnings and Power guard stay the same. See [Power](power.md#usb-load-warning). |
 
 ## Deep scan
 
@@ -71,13 +73,20 @@ Nodes are not in Settings. Since version 1.4.10 they have their own menu: press 
 | Setting | Choices | What it does |
 | --- | --- | --- |
 | GPS source | **Auto**, gpsd, USB (ttyUSB0), USB (ttyACM0), Cap / Grove, Off | Auto finds a USB, Cap LoRa or Grove GPS by itself. Off means nothing can be logged. |
+| Top board | **Standard**, BabelFin, CardConverter V2, PALPack | Experimental board support from 1.5.4. Applies next launch. Flipper adapters reserve the UART for the chosen module. PALPack uses a USB scanner and GPIO GPS, with manual power. Top USB and LoRa-cap probes pause in these profiles. Shut down before changing hardware. See [BabelFin](babelfin.md#settings-in-154) and [PALPack](palpack.md). |
+| Top board status | Status and power controls | Draft build only. Active and pending board, GPIO/USB route and manual top-port power. Power starts off each launch; verify module wiring before enabling it. |
+| Adapter module | **None**, C5 Node | Experimental board support from 1.5.4. Applies next launch. C5 Node uses the hardware UART at 921600 baud with Quartermaster Node firmware, after deliberate power-on. Marauder is not supported. The separate Stamp C5 setting keeps its 115200 baud behavior in Standard mode. |
 | GPS accuracy needed | **Any fix**, Fair, Good, Best | Rows wait until the fix is at least this good. Fair, Good and Best mean an HDOP of 10, 5 and 2 or lower. (HDOP is a number for how precise the fix is. Lower is better.) |
 | Cap and Grove power | **When needed**, Leave off | Switches on 5 V power for a GPS on the cap or the Grove port. |
+| Top port TX/RX | **GPS**, Stamp C5 node | Stamp C5 node: a Stamp-C5 wired to 5V, GND, TX and RX of the top port joins **My nodes**, and can be the hub of wireless nodes. A Cap or Grove GPS is then not used. See [Nodes](nodes.md#a-stamp-c5-on-the-top-port). |
+| Top port USB | **Off**, On | On: the D+ and D- pins of the top port become a USB port, with 5 V on the port, for a board that gives the top port a USB socket. What you plug into it shows up like any USB device. A Cap LoRa-1262 uses the same pins and comes first: with a cap fitted the pins stay as they are, so the setting can stay On. See [A USB port on the top port](power.md#a-usb-port-on-the-top-port). |
 
 ## Uploads
 
 | Setting | Choices | What it does |
 | --- | --- | --- |
+| Home Wi-Fi | A list of networks | Joins a network with the built-in Wi-Fi, such as your home network, so logs can upload. **OK** on a network asks for its password and joins it. Saved networks join by themselves later. **D** forgets one that Quartermaster saved. Joining never runs during a wardrive, and a USB adapter is never used for it. See [Uploads](uploads.md#joining-your-home-wi-fi). |
+| System clock | Open | Compares the device clock with fresh GPS time and shows network time and synchronization. Press **R** to recheck. When network time is off, stop recording and press **OK** to review the request to enable it. See [Clock recovery](uploads.md#wigle-clock-error). |
 | Send logs | **Automatic**, Only when asked | Automatic sends finished logs whenever the Cardputer is online. See [Uploads](uploads.md). |
 
 ## Drive Alerts
@@ -87,9 +96,10 @@ See [Drive Alerts and Recon](alerts.md).
 | Setting | Choices | What it does |
 | --- | --- | --- |
 | Alerts while wardriving | **On**, Off | Warns you about the devices you pick while you wardrive, from what the scan already hears. |
-| Alert me about | A list | Which kinds of device alert, and the tone of each. By default: **Flock cameras, Axon body cams, Meta glasses and My alerts** (4 of 21). There are 17 tones and Silent. See [Choosing kinds and tones](alerts.md#choosing-kinds-and-tones). |
+| Alert me about | A list | Which kinds of device alert, and the tone of each. By default: **Flock cameras, Axon body cams, Meta glasses, My alerts and KARR car alarms** (5 of 22). There are 22 tones and Silent. See [Choosing kinds and tones](alerts.md#choosing-kinds-and-tones). |
+| My alert sounds | A list | Your own MP3 or WAV sounds, to pick as tones in **Alert me about**. **OK** plays one, **D** deletes it. See [Your own sounds](alerts.md#your-own-sounds). |
 | Alert tones | **On**, Off | Off shows alerts on screen without a sound. |
-| Tone volume | Loud, **Medium**, Quiet | How loud alert tones play, in wardrive alerts and in Recon. |
+| Tone volume | Loud, Kinda loud, **Medium**, Quiet, Silent | Sets the level for previews, wardrive alerts and Recon. The system volume can limit loudness. Silent keeps the on-screen alerts. |
 | Alert position | **Bottom**, Top | Where alert banners show, in wardrive alerts and in Recon. |
 | Alert from | **Medium evidence**, Strong only, Weak hints | How sure Quartermaster must be before a wardrive alert. Weaker finds are still saved. |
 | Alert again (moving devices) | **After 15 min**, After 1 h, Once per drive | When a body camera or other moving device may alert again after it has gone. Fixed cameras alert once per drive. |
@@ -97,14 +107,24 @@ See [Drive Alerts and Recon](alerts.md).
 | My alerts | A list (empty) | Up to 8 Wi-Fi or Bluetooth names, patterns or MAC addresses that always alert, each up to 32 characters. A plain name matches every name that starts with it, `*` and `?` match any text, and capitals do not matter. **A** adds, **D** removes. See [My alerts](alerts.md#my-alerts). |
 | No alerts for | A list (empty) | Up to 32 devices you silenced from an alert with **N**, such as your own glasses. They are still logged. **D** removes one. |
 
+## System alerts
+
+| Setting | Choices | What it does |
+| --- | --- | --- |
+| Storage sounds | **On**, Off | Sounds a warning for low free space, read-only storage or a log write failure. The on-screen warning appears with either choice. |
+| GPS fix sounds | On, **Off** | Sounds when an established GPS fix has been lost for 15 seconds, and when a usable fix has returned for 3 seconds. Initial GPS acquisition does not trigger a loss warning. |
+
+These choices are separate from Drive Alerts and can be changed during a wardrive. Quiet leaves system warnings available.
+On CardputerZero, the 5% battery alarm and save-and-stop protection remain active regardless of these choices.
+
 ## Recon
 
 | Setting | Choices | What it does |
 | --- | --- | --- |
 | Show devices from | **Weak hints**, Medium evidence, Strong only | The weakest evidence listed in Recon. |
 | Alert from | **Medium evidence**, Strong only, Weak hints | Evidence needed before Recon alerts you. |
-| Alert sound | **On**, Off | Enable Recon sounds. Flock, body-camera and adult device alerts use their choices from **Alert me about**. Other alerts use the Recon beep. |
-| Watch list | A list | Kinds of device Recon looks for. By default 14 of 17: all but Proximity beacons, Smart speakers and Adult devices. |
+| Alert sound | **On**, Off | Enable Recon sounds. Each kind uses its tone and mute from **Alert me about**. A kind with no tone there uses the Recon beep. |
+| Watch list | A list | Kinds of device Recon looks for. By default 15 of 18: all but Proximity beacons, Smart speakers and Adult devices. |
 | Fox hunt sound | **Medium**, Loud, Quiet, Off | How loud a [fox hunt](alerts.md#fox-hunt) beeps. **V** changes it during a hunt. |
 
 ## Screen
@@ -164,7 +184,7 @@ Settings are in `~/.config/quartermaster/config.json`, your upload keys in `~/.c
 
 ## On a DIY Raspberry Pi
 
-The Settings screen shows one setting at a time. At the top is its section, such as **SCANNING**. Under it are the setting, its value and a line about it. Move the joystick up and down to go from setting to setting, and left or right to step through the choices. **OK** works as on the CardputerZero. During a wardrive, a setting that cannot be changed says "Stop the wardrive to change this." During Recon, the Deep scan settings say "Stop Recon to change this."
+The Settings screen is a list. Each row shows a setting and its value, under small gold section names such as **SCANNING**. The band at the bottom says what the chosen setting does. Move the joystick up and down to go from setting to setting, and left or right to step through the choices. **OK** works as on the CardputerZero. During a wardrive, a setting that cannot be changed says "Stop the wardrive to change this." During Recon, the Deep scan settings say "Stop Recon to change this."
 
 | Waveshare 1.44inch LCD HAT | Waveshare 1.3inch LCD HAT |
 | --- | --- |
@@ -172,13 +192,19 @@ The Settings screen shows one setting at a time. At the top is its section, such
 
 What is different on a Pi:
 
-- **LoRa mesh** and **Cap and Grove power** are not there, and **GPS source** has no **Cap / Grove** choice. They are for the Cap LoRa-1262 and the Grove port of the CardputerZero.
+- **USB load warning** and **System clock** are available only on CardputerZero.
+- Version 1.5.4 adds a **WAVESHARE DIY** section: **Display rotation** (0, 90, 180 or 270 degrees),
+  **Expansion board** (None or HG HAT for Zero 2 W) and **HG board status**. Rotation applies immediately;
+  expansion selection applies next launch. HG support is experimental. See the
+  [HG and rotation guide](../hg-hat.md). Neither CardputerZero nor R36MAX offers these controls.
+- **LoRa mesh**, **Cap and Grove power**, **Top port TX/RX**, **Top port USB**, **Top board**, **Top board status** and **Adapter module** are not there, and **GPS source** has no **Cap / Grove** choice. They are for CardputerZero connector hardware.
 - **Alert me about** has no **LoRaWAN networks**, because LoRaWAN needs the cap. It lists 20 kinds, and 4 of them are on by default.
 - **Country** sets the Wi-Fi channels that nodes use and that [Deep scan](deep-scan.md) listens on. There is no LoRa band to set. It does not change the Pi's own Wi-Fi country. See [First start](first-start.md#on-a-diy-raspberry-pi).
+- **Home Wi-Fi** joins a network with the Pi's own Wi-Fi. A ready SD card image allows it. On a Pi set up by hand, Quartermaster may not be allowed to change Wi-Fi; the screen then says to run `sudo nmtui`.
 - **Send logs** on **Automatic** sends finished logs whenever the Pi is online.
 - **Check for updates** asks GitHub for a newer Pi release. It does not ask the AppStore. See [Install and update](install.md#checking-for-updates-on-a-pi).
 - **Keys** is the setting before **About**. **OK** opens the Keys screen. See [Uploads](uploads.md#on-a-diy-raspberry-pi).
 - **About** is the last setting. **OK** opens it. On that screen, **K3** offers **Tips**.
 - **Theme** changes the colors of the square screens too.
-- The lists, such as **Ignored networks**, **My alerts** and **Alert me about**, show the CardputerZero layout. Their letter keys are in the **K3** list, such as **Add** and **Remove**. See [Drive Alerts](alerts.md#on-a-diy-raspberry-pi) for **Alert me about**.
+- The lists, such as **Ignored networks**, **My alerts**, **No alerts for** and **Alert me about**, are lists made for the HAT, like Settings itself. Their letter keys are in the **K3** list, such as **Add** and **Remove**. See [Drive Alerts](alerts.md#on-a-diy-raspberry-pi) for **Alert me about**.
 - A ready SD card image keeps the settings in another folder. See [Files and logs](files.md#on-a-diy-raspberry-pi).

@@ -4,7 +4,13 @@
 
 ## Why power matters
 
-The Cardputer runs on its battery, and its USB port can only give about 1 A (1,000 mA). Wi-Fi adapters tell Linux they need only 100 mA, but many really take much more. When everything together asks for more than the port gives, devices drop off, and the GPS can drop off with them.
+Quartermaster uses 1,000 mA as a conservative estimate for the Cardputer's USB port. Actual draw varies with the devices and their workload. If the supply falls short, the GPS and other devices can disconnect.
+
+## USB load warning
+
+On CardputerZero, open **Settings > USB load warning** under **Scanning** while stopped. The default warns above **1,000 mA**. Choose **1,500 mA** to keep an estimate such as 1,250 mA visible in **Hardware** without the startup warning. The warning returns above 1,500 mA. Switch back at any time while stopped.
+
+The display estimates current in milliamps (mA) from device types. This setting cannot increase the port's capacity. [M5Stack's specifications](https://docs.m5stack.com/en/CardputerZero) do not guarantee 1,500 mA of USB output. Separate unpowered-hub warnings, power fault responses and battery protection still apply. Use a powered hub for demanding combinations.
 
 ## What things draw
 
@@ -33,12 +39,38 @@ An **unpowered** hub only shares the Cardputer's own power. The hub itself count
 
 Some powered hubs wrongly tell Linux they have no power of their own. If yours is plugged into its power supply, set **Settings > USB hub power** to **Hub has power**. Then the devices on it are no longer counted against the Cardputer's port.
 
+## A USB port on the top port
+
+The CardputerZero's own USB hub has a fourth port. The Valleytech **USB-EXPANSION** board connects its **D+**, **D-**, **5VOUT** and **GND** contacts to a female USB-A socket, with a **10 µF capacitor across 5 V and GND**. The CardputerZero supplies the USB controller and switch; the board adds a socket, not another controller or power supply. See the [board guide](top-port-usb.md) for connector numbers, the capacitor connection, firmware implementation and compatibility limits.
+
+![A USB-EXPANSION board on the top port of a CardputerZero, with a USB Wi-Fi adapter in its socket](../screens/top-usb-board.jpg)
+
+The pins are GPIO pins until they are switched to USB, so a board on them shows nothing at first. To use one:
+
+1. Shut the CardputerZero down and remove external power before fitting the board. Align its **5V**, **GND**, **D-** and **D+** with the matching contacts, then start the device. M5Stack does not support hot-swapping top-port caps.
+2. Set **Settings > GPS > Top port USB** to **On**. Quartermaster switches the pins to USB and turns on the 5 V of the top port. The switch goes back to GPIO when the CardputerZero restarts, so Quartermaster switches it again each time it starts.
+3. Plug a device into the board's socket. It shows up like a device on any other USB port: a Wi-Fi adapter scans, a node joins **My nodes**, and the Hardware screen (**H**) lists it. A USB hub in the socket works too, for more than one device.
+
+What works there:
+
+- **An ALFA tri-band adapter (MT7921U) was reported working at high speed (`480M`).** Its 2.4, 5 and 6 GHz scanning uses the same Linux driver and Quartermaster paths as on another USB port. Other devices need individual verification; bus speed alone does not prove compatibility.
+- **Use a regular USB port for the reported CP2104 GPS.** It was found on the board but could not be opened there, and it left the hub unable to find newly connected devices until a restart. The same GPS works on a regular port. This observation does not establish that every 12 Mbit/s device fails. If the hub stops finding devices, stop recording, remove the problematic peripheral and restart.
+
+What to know:
+
+- The port shares the CardputerZero's USB bandwidth and power budget. The 10 µF capacitor provides local decoupling, not additional sustained current. Use a powered hub for demanding combinations, as above.
+- While **Top port USB** is **On**, the 5 V of the top port stays on. Without it, Quartermaster switches that 5 V off and on again while GPS **Auto** looks for a Cap or Grove GPS, and a USB board on the top port would lose its device each time.
+- **A Cap LoRa-1262 comes first.** The cap uses the same two pins, so only one of the two can be on the top port. You can leave **Top port USB** **On** when exchanging those boards with power off: at each start Quartermaster first looks for the cap, and makes the pins a USB port only when no cap answers. With a cap fitted the pins stay GPIO. Turning the setting **On** with a cap fitted says "A LoRa cap is fitted. It uses these pins."
+- **CardConverter V2 needs GPIO mode too.** Its presence is not detected by the LoRa-cap check. Keep **Top port USB Off** for it; converter support is still in [design review](cardconverter-v2.md).
+- To check from a terminal, run `lsusb -t`: the board's device is on **Port 004** of the hub, with **480M** at the end of its line for a fast device.
+- **Top port USB** is only on the CardputerZero. A DIY Pi has USB sockets of its own.
+
 ## Signs that power runs short (brownout)
 
 - Adapters drop off and come back, or stop scanning.
 - The USB hub disconnects, with everything on it.
 - The GPS drops out.
-- The Hardware screen says "Too many adapters for USB power", "USB power ran short" or "USB port at its limit".
+- The Hardware screen says "USB power ran short" or "USB port at its limit".
 
 The fix is almost always a powered hub, or fewer or smaller adapters.
 
@@ -47,7 +79,7 @@ The fix is almost always a powered hub, or fewer or smaller adapters.
 Open the Hardware screen with **H**.
 
 - "USB power: about X of Y mA": everything fits. "Peaks to Z mA; radios start one by one" means start-up peaks would be too much together, so Quartermaster starts them one after another.
-- "Too many adapters for USB power": the estimate is over what the port gives. Use a powered USB hub.
+- "Too many adapters for USB power" means the estimate exceeds your selected warning threshold. A powered hub can reduce the load.
 - "Unpowered hub: about X of 900 mA": an unpowered hub is over its limit.
 - "Node on the crowded hub. Run the node on its own battery. It works wirelessly.": see [wireless nodes](nodes.md#wireless-nodes).
 - During a wardrive, one line sums it up, for example "Adapters: 4 active, est. 2.1 A, hub: unpowered". The hub part says **powered**, **unpowered** or **none** (no hub plugged in). Below it: "Estimate. Listening adapters draw less."

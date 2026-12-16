@@ -22,37 +22,42 @@ class Settings(Screen, ListMixin):
     VISIBLE = 7
     WHILE_SCANNING = {key for section, entries in config.SECTIONS
                       if section in ("SCANNING", "DEEP SCAN", "LOGGING", "GPS")
-                      for key, _, _, _ in entries} - {"ignore"}
-    WHILE_RECON = {key for section, entries in config.SECTIONS if section == "DEEP SCAN" for key, _, _, _ in entries}
+                      for key, _, _, _ in entries} - {"ignore", "top_board_status"} | {"pi_hat"}
+    WHILE_RECON = {key for section, entries in config.SECTIONS if section == "DEEP SCAN"
+                   for key, _, _, _ in entries} | {"pi_hat"}
     HELPER_EVERY = 5.0
     PI_HELP = {"gps_source": "Auto finds a USB receiver or uses gpsd.",
                "country": "Nodes use the Wi-Fi channels allowed in this country.",
                "check_updates": "Checks GitHub for a newer DIY package.",
                "auto_upload": "Automatic sends finished logs whenever the Pi is online.",
-               "alert_place": "Where alerts appear. K3 opens the alert controls.",
+               "alert_place": "Where alerts appear. Hold K3 for alert controls.",
                "power_guard": "Starts USB radios one by one and eases extra ones when power runs short, so the GPS "
                               "keeps going.",
                "adsb": "Auto listens when an RTL-SDR stick is plugged in. Aircraft go to WDGWars and Wardrift only.",
                "deep_scan": "A spare USB adapter listens for Flock probes, deauth floods, evil twins and every "
                             "network.",
-               "deep_scan_all": "With 2 or more USB adapters that can listen, every spare one does. One per band "
-                                "keeps scanning.",
+               "deep_scan_all": "With Deep scan On, All USB listens with capable USB radios. "
+                                "Auto keeps normal scans too.",
                "direct_scan": "USB adapters scan through the radio helper, not NetworkManager: fresher results.",
                "radio_tuning": "Power save off and full legal transmit power on USB adapters, put back after.",
                "drive_alerts": "Warns you about the devices you pick while you wardrive.",
                "drive_alert_again": "When a moving device may alert again. Fixed cameras alert once."}
 
-    def __init__(self, diy=False):
+    def __init__(self, diy=False, *, updates=True, waveshare=False):
         self.index, self.top = 1, 0
         self._helper = None
         self.items = []
         for section, entries in config.SECTIONS:
+            if section == "WAVESHARE DIY" and not waveshare:
+                continue
             self.items.append((None, section, None, ""))
             if not diy:
                 self.items.extend(entries)
                 continue
             for key, label, choices, help_line in entries:
-                if key in ("lora", "gps_power"):
+                if key in ("lora", "gps_power", "top_port", "top_usb", "top_board", "top_board_status", "top_module",
+                           "usb_warn_ma", "system_clock") or \
+                        (key == "check_updates" and not updates):
                     continue
                 if key == "gps_source":
                     choices = [(value, name) for value, name in choices if value != "/dev/ttyS0"]
@@ -65,6 +70,33 @@ class Settings(Screen, ListMixin):
 
     @staticmethod
     def value(app, key):
+        if key == "system_clock":
+            from quartermaster.ui.screens.system_clock import clock_label
+            return clock_label(app)
+        if key == "top_board_status":
+            return "Open"
+        if key == "top_board":
+            name = config.shown(key, app.cfg.get(key, "standard"))
+            return name + (" *" if app.cfg.get(key, "standard") != app.top_board.selected else "")
+        if key == "gps_power" and app.top_board.gps_enabled:
+            return "Top board"
+        if key == "top_module":
+            if app.cfg.get("top_board") == "palpack":
+                return "USB scanner"
+            name = config.shown(key, app.cfg.get(key, "none"))
+            return name + (" *" if app.cfg.get(key, "none") != app.top_board.module else "")
+        if app.top_board.active and (key in ("top_usb", "top_port") or
+                                     (key == "gps_source" and app.cfg.get(key) == "/dev/ttyS0" and
+                                      not app.top_board.gps_enabled)):
+            return "Paused"
+        if app.top_board.gps_enabled and key == "gps_source" and app.cfg.get(key) == "/dev/ttyS0":
+            return "PALPack GPIO"
+        if key == "hg_status":
+            return "Open"
+        if key == "pi_hat":
+            name = config.shown(key, app.cfg.get(key, "none"))
+            active = "hg" if app.diy_hat is not None and app.diy_hat.enabled else "none"
+            return name + (" *" if app.cfg.get(key, "none") != active else "")
         if key == "ignore":
             return plural(len(app.cfg.get("ignore", ())), "name")
         if key == "recon_categories":
@@ -86,6 +118,14 @@ class Settings(Screen, ListMixin):
             return "%d of 3 set" % len(accounts.ready(app.accounts()))
         if key == "about":
             return ""
+        if key == "my_sounds":
+            from quartermaster.alerts import tones
+            return plural(len(tones.my_tones()), "sound") if tones.my_tones() else "None"
+        if key == "home_wifi":
+            service = app.home_wifi()
+            service.refresh()
+            status = service.view.get("status") or {}
+            return (status.get("ssid") or "Joined") if status.get("state") == "connected" else "Not joined"
         return config.shown(key, app.cfg.get(key))
 
     def helper_words(self, app, key):
@@ -144,18 +184,29 @@ class Settings(Screen, ListMixin):
             self.clamp(len(self.items), self.VISIBLE)
             return True
         name, label, choices, _ = self.items[self.index]
+        if name == "gps_source" and app.top_board.gps_enabled:
+            choices = [(value, "PALPack GPIO" if value == "/dev/ttyS0" else text) for value, text in choices]
         if key.name not in ("ENTER", "LEFT", "RIGHT", "SPACE"):
             return super().handle(key, app)
         if key.repeat:
             return True
-        if name == "ignore":
+        if name == "system_clock":
+            from quartermaster.ui.screens.system_clock import SystemClock
+            app.push(SystemClock())
+        elif name == "top_board_status":
+            from quartermaster.ui.screens.topboard import TopBoardStatus
+            app.push(TopBoardStatus())
+        elif name == "hg_status":
+            from quartermaster.ui.hg_screen import HGStatus
+            app.push(HGStatus())
+        elif name == "ignore":
             app.push(IgnoreList())
         elif name == "recon_categories":
             from quartermaster.ui.recon_screens import Categories
             app.push(Categories())
         elif name == "drive_alert_types":
             from quartermaster.ui.recon_screens import AlertTypes
-            app.push(AlertTypes())
+            app.push(AlertTypes(app))
         elif name == "drive_watch":
             from quartermaster.ui.recon_screens import MyAlerts
             app.push(MyAlerts())
@@ -167,6 +218,12 @@ class Settings(Screen, ListMixin):
             app.check_updates()
         elif name == "keys":
             app.push(Keys())
+        elif name == "home_wifi":
+            from quartermaster.ui.screens.homewifi import HomeWifi
+            app.push(HomeWifi())
+        elif name == "my_sounds":
+            from quartermaster.ui.screens.sounds import MySounds
+            app.push(MySounds())
         elif name == "about":
             app.push(About())
         elif name == "deep_scan_adapter" and not self.locked(app, name):
@@ -187,9 +244,29 @@ class Settings(Screen, ListMixin):
         return True
 
 
+def entry_kind(entry):
+    """What an entry of a list of names and addresses is."""
+    return "address" if config.is_mac(entry) else "pattern" if "*" in entry or "?" in entry else "name"
+
+
 class IgnoreList(Screen, ListMixin):
     title = "IGNORED NETWORKS"
+    short_title = "IGNORED"
     VISIBLE = 7
+    EMPTY = ("Nothing is ignored", "To add a Wi-Fi name or MAC address, such as your home network or phone hotspot, "
+             "hold K3 and choose Add. It still shows on screen but is never logged or uploaded.")
+
+    def square(self, ui, c, app):
+        """On a square HAT: the entries as a list, with what the list does under it. The 1.44 inch HAT leaves out
+        what kind each entry is, so that an address fits whole."""
+        entries = app.cfg.get("ignore", [])
+        if not entries:
+            ui.empty_state(c, *self.EMPTY)
+            return "K2 back"
+        self.clamp(len(entries), self.VISIBLE)
+        ui.listing(c, [(entry, entry_kind(entry) if ui.large else "", MUTED) for entry in entries], self.index,
+                   "Never logged or uploaded.")
+        return "K3 actions · K2 back"
 
     def __init__(self):
         self.index = self.top = 0
@@ -203,7 +280,7 @@ class IgnoreList(Screen, ListMixin):
         entries = app.cfg.get("ignore", [])
         if not entries:
             empty_state(c, "wifi", "Nothing is ignored",
-                        "To add a Wi-Fi name or MAC address, such as your home network or phone hotspot, press K3 "
+                        "To add a Wi-Fi name or MAC address, such as your home network or phone hotspot, hold K3 "
                         "and choose Add. It still shows on screen but is never logged or uploaded." if app.square else
                         "Press A to add a Wi-Fi name or MAC address, such as your home network or phone hotspot. "
                         "It still shows on screen but is never logged or uploaded.")

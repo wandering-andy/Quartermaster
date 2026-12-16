@@ -38,6 +38,9 @@ SECTIONS = [
                                              (-80, "-80 dBm"), (-70, "-70 dBm")],
          "Ignore sightings weaker than this."),
         ("ble", "Bluetooth scan", ON_OFF, "Log Bluetooth LE and classic devices."),
+        ("ble_source", "Bluetooth radio", [("auto", "Auto"), ("external", "USB only"),
+                                           ("internal", "Built-in only")],
+         "Auto keeps the current BlueZ choice. USB and built-in filter that radio; nodes scan independently."),
         ("ble_random", "Random BLE addresses", [(True, "Log"), (False, "Skip")],
          "Phones rotate random addresses. Skip keeps logs smaller."),
         ("ble_interval", "Bluetooth check", [(0.5, "0.5 s"), (1.0, "1 s"), (2.0, "2 s"), (5.0, "5 s")],
@@ -46,10 +49,12 @@ SECTIONS = [
          "Logs aircraft with an RTL-SDR stick. Auto listens when one is plugged in. Sent to WDGWars and Wardrift "
          "only."),
         ("lora", "LoRa mesh", [("auto", "Auto"), (True, "On"), (False, "Off")],
-         "Logs Meshtastic and MeshCore nodes with a Cap LoRa-1262, for WDGWars and Wardrift. Auto listens when one is "
-         "plugged in."),
+         "Logs Meshtastic and MeshCore nodes with a LoRa cap or USB stick, for WDGWars and Wardrift. Auto listens "
+         "when one is plugged in."),
         ("country", "Country", COUNTRIES, "Where you are. Nodes use the Wi-Fi channels and LoRa the band allowed "
          "here."),
+        ("usb_warn_ma", "USB load warning", [(1000, "1,000 mA"), (1500, "1,500 mA")],
+         "Warn above this estimated USB load. Port capacity and Power guard protections stay the same."),
     ]),
     ("DEEP SCAN", [
         ("deep_scan", "Deep scan", [(False, "Off"), (True, "On")],
@@ -57,9 +62,8 @@ SECTIONS = [
          "6 GHz stays covered."),
         ("deep_scan_plan", "Listen pattern", [("balanced", "Balanced"), ("flock", "Flock first")],
          "Balanced also covers busy 5 GHz channels. Flock first stays on 1, 6 and 11."),
-        ("deep_scan_all", "All adapters listen", [("auto", "Auto"), (False, "Off")],
-         "With 2 or more USB adapters that can listen, every spare one listens on its own channels. One adapter "
-         "per band keeps normal scans."),
+        ("deep_scan_all", "All adapters listen", [("auto", "Auto"), (False, "Off"), ("usb", "All USB")],
+         "With Deep scan On, All USB listens with capable USB radios. Auto keeps a normal scanner for each band."),
         ("deep_scan_adapter", "Monitor adapter", [("auto", "Auto")],
          "Auto picks a spare adapter and never the only 6 GHz one."),
         ("direct_scan", "Direct scans", [(False, "Off"), (True, "On")],
@@ -81,6 +85,13 @@ SECTIONS = [
         ("ignore", "Ignored networks", None, "Names or addresses that are never written to a log."),
     ]),
     ("GPS", [
+        ("top_board", "Top board", [("standard", "Standard"), ("babelfin", "BabelFin"),
+                                     ("cardconverter-v2", "CardConverter V2"), ("palpack", "PALPack")],
+         "Next launch. PALPack uses a USB scanner and GPIO GPS. Other adapters use Adapter module. Power off to fit."),
+        ("top_board_status", "Top board status", None,
+         "Active board, GPIO route and manual 5 V power. Adapter power starts off each launch."),
+        ("top_module", "Adapter module", [("none", "None"), ("c5-node", "C5 Node")],
+         "Next launch. Verified C5 UART with Quartermaster Node firmware at 921600 baud. Not Marauder or Stamp pins."),
         ("gps_source", "GPS source", [("auto", "Auto"), ("gpsd", "gpsd"), ("/dev/ttyUSB0", "USB (ttyUSB0)"),
                                       ("/dev/ttyACM0", "USB (ttyACM0)"), ("/dev/serial0", "Pi GPIO UART"),
                                       ("/dev/ttyS0", "Cap / Grove"),
@@ -89,8 +100,15 @@ SECTIONS = [
          "Rows wait until the fix is at least this good."),
         ("gps_power", "Cap and Grove power", [(True, "When needed"), (False, "Leave off")],
          "Switches on 5 V for a GPS on the Cap or the Grove port."),
+        ("top_port", "Top port TX/RX", [("gps", "GPS"), ("node", "Stamp C5 node")],
+         "Stamp C5 node: a Stamp C5 on 5V, GND, TX and RX of the top port joins My nodes. No Cap or Grove GPS then."),
+        ("top_usb", "Top port USB", [(False, "Off"), (True, "On")],
+         "On: D+ and D- of the top port are a USB port, for a USB board there. A LoRa cap uses them first."),
     ]),
     ("UPLOADS", [
+        ("home_wifi", "Home Wi-Fi", None, "Joins a network with the built-in Wi-Fi so logs can upload."),
+        ("system_clock", "System clock", None,
+         "Check the device date against GPS and enable network time for secure uploads."),
         ("auto_upload", "Send logs", [(True, "Automatic"), (False, "Only when asked")],
          "Automatic sends finished logs whenever the Cardputer is online."),
     ]),
@@ -98,9 +116,11 @@ SECTIONS = [
         ("drive_alerts", "Alerts while wardriving", ON_OFF,
          "Warns you about the devices you pick while you wardrive, from what the scan already hears."),
         ("drive_alert_types", "Alert me about", None, "Which kinds of device alert, and the tone of each."),
+        ("my_sounds", "My alert sounds", None, "Your own MP3 or WAV sounds, to pick as tones in Alert me about."),
         ("drive_alert_tones", "Alert tones", ON_OFF, "Off shows alerts on screen without a sound."),
-        ("drive_alert_volume", "Tone volume", [("high", "Loud"), ("medium", "Medium"), ("low", "Quiet")],
-         "How loud alert tones play, in wardrive alerts and in Recon."),
+        ("drive_alert_volume", "Tone volume", [("high", "Loud"), ("kinda", "Kinda loud"), ("medium", "Medium"),
+                                               ("low", "Quiet"), ("off", "Silent")],
+         "Sets alert volume for previews, wardriving and Recon. Speaker volume also matters."),
         ("alert_place", "Alert position", [("bottom", "Bottom"), ("top", "Top")],
          "Where alert banners show, in wardrive alerts and in Recon. Del hides one, Q is quiet for 10 min."),
         ("drive_alert_min", "Alert from", [("medium", "Medium evidence"), ("high", "Strong only"),
@@ -117,13 +137,19 @@ SECTIONS = [
         ("drive_alert_skip", "No alerts for", None, "Devices you silenced from an alert, such as your own glasses. "
          "They are still logged."),
     ]),
+    ("SYSTEM ALERTS", [
+        ("storage_alert_sounds", "Storage sounds", ON_OFF,
+         "Play a sound when storage is low or a log cannot be written."),
+        ("gps_alert_sounds", "GPS fix sounds", [(False, "Off"), (True, "On")],
+         "Play a sound when the GPS loses or regains its fix."),
+    ]),
     ("RECON", [
         ("recon_display_min", "Show devices from", [("low", "Weak hints"), ("medium", "Medium evidence"),
                                                     ("high", "Strong only")], "Weakest evidence listed in Recon."),
         ("recon_alert_min", "Alert from", [("medium", "Medium evidence"), ("high", "Strong only"),
                                            ("low", "Weak hints")], "Evidence needed before Recon alerts you."),
-        ("recon_sound", "Alert sound", ON_OFF, "Recon uses the Flock, Axon and adult device tones from Drive Alerts. "
-         "Other alerts beep."),
+        ("recon_sound", "Alert sound", ON_OFF, "Recon plays the tone each kind has in Drive Alerts > Alert me about, "
+         "at the Tone volume."),
         ("recon_categories", "Watch list", None, "Kinds of devices Recon looks for."),
         ("fox_volume", "Fox hunt sound", [("medium", "Medium"), ("high", "Loud"), ("low", "Quiet"), ("off", "Off")],
          "How loud a fox hunt beeps. Faster and higher as you get closer."),
@@ -136,6 +162,15 @@ SECTIONS = [
         ("auto_start", "Start wardrive on launch", [(False, "No"), (True, "Yes")],
          "Skip the menu and start scanning."),
         ("splash", "Boot animation", ON_OFF, "Show the ship at launch."),
+    ]),
+    ("WAVESHARE DIY", [
+        ("hat_rotation", "Display rotation", [(0, "0 degrees"), (90, "90 degrees"),
+                                             (180, "180 degrees"), (270, "270 degrees")],
+         "Clockwise from the normal view. The HAT joystick follows the picture; USB keyboard arrows stay the same."),
+        ("pi_hat", "Expansion board", [("none", "None"), ("hg", "HG HAT (Zero 2 W)")],
+         "Applies next launch. HG battery status needs I2C setup. GPS and Wi-Fi use USB HUB mode."),
+        ("hg_status", "HG board status", None,
+         "Battery, USB mode and RTC status. Reads the board without changing USB mode or scheduling a power cut."),
     ]),
     ("KEYS AND ABOUT", [
         ("check_updates", "Check for updates", None, "Asks the AppStore and GitHub for a newer version. Nothing "
@@ -155,12 +190,23 @@ SETTINGS = [item for _, items in SECTIONS for item in items] + NODE_SETTINGS + [
 ]
 DEFAULTS = {key: choices[0][0] for key, _, choices, _ in SETTINGS if choices}
 DEFAULTS.update(min_rssi=-100, rssi_step=4, relog_meters=25, relog_seconds=30, ble_interval=1.0,
-                drive_alert_volume="medium")
+                drive_alert_volume="medium", lora_listen="all", lora_source="auto", lora_tx=False, lora_tx_dbm=17, sdr_ppm=0,
+                listen_hz=0, listen_mode="wfm", listen_band="", listen_step=0, listen_squelch=0, listen_gain=-1,
+                listen_volume="medium", listen_told=False)
+# What Listen may be set to. The same lists as in quartermaster.sdr.listen, which is a layer above this one.
+LISTEN_HZ = (24_000_000, 1_766_000_000)
+LISTEN_MODES = ("am", "nfm", "wfm")
+LISTEN_STEPS = (0, 5000, 8333, 12500, 25000, 100000, 200000, 1000000)
+LISTEN_GAINS = (-1, 0, 77, 144, 197, 254, 297, 338, 372, 402, 445, 496)
+LISTEN_VOLUMES = ("low", "medium", "high")
 LISTS = ("ignore", "recon_categories", "nodes", "drive_alert_types", "drive_alert_mute", "drive_watch",
          "drive_alert_skip")
 MAX_IGNORED = 64
 # 2 from 1.4.19, when Oo la la took over from Wolf whistle as the adult device tone.
 SOUNDS_VERSION = 2
+# Kinds added since a settings file was saved are switched on in it once: 1 is the KARR car alarm.
+TYPES_VERSION = 1
+NEW_TYPES = {1: ("karr",)}
 MAX_WATCH, WATCH_LENGTH = 8, 32
 MAX_SKIP, SKIP_LENGTH = 32, 64
 MAX_NODES = 8
@@ -329,6 +375,28 @@ def load(path=PATH):
     for key, _, choices, _ in SETTINGS:
         if choices and key in data and any(data[key] == v and type(data[key]) is type(v) for v, _ in choices):
             cfg[key] = data[key]
+    if data.get("lora_listen") in ("all", "longfast", "longturbo", "meshcore"):
+        cfg["lora_listen"] = data["lora_listen"]
+    if data.get("lora_source") in ("auto", "cap", "usb"):
+        cfg["lora_source"] = data["lora_source"]
+    # Sending on LoRa is off unless the file says a plain true, and the power is one of the three offered.
+    cfg["lora_tx"] = data.get("lora_tx") is True
+    if data.get("lora_tx_dbm") in (10, 17, 22) and type(data["lora_tx_dbm"]) is int:
+        cfg["lora_tx_dbm"] = data["lora_tx_dbm"]
+    # The clock correction of the RTL-SDR stick is a whole number of ppm no working stick is further off than.
+    if type(data.get("sdr_ppm")) is int and -200 <= data["sdr_ppm"] <= 200:
+        cfg["sdr_ppm"] = data["sdr_ppm"]
+    # Where Listen was left: a frequency a stick can tune, and settings from the lists Listen offers.
+    hz = data.get("listen_hz")
+    if type(hz) is int and (hz == 0 or LISTEN_HZ[0] <= hz <= LISTEN_HZ[1]):
+        cfg["listen_hz"] = hz
+    for key, allowed in (("listen_mode", LISTEN_MODES), ("listen_step", LISTEN_STEPS), ("listen_gain", LISTEN_GAINS),
+                         ("listen_volume", LISTEN_VOLUMES), ("listen_squelch", tuple(range(10)))):
+        if key in data and any(data[key] == value and type(data[key]) is type(value) for value in allowed):
+            cfg[key] = data[key]
+    if isinstance(data.get("listen_band"), str) and re.fullmatch(r"[a-z0-9]{0,8}", data["listen_band"]):
+        cfg["listen_band"] = data["listen_band"]
+    cfg["listen_told"] = data.get("listen_told") is True
     adapter = data.get("deep_scan_adapter")
     if isinstance(adapter, str) and _IFACE.fullmatch(adapter):
         cfg["deep_scan_adapter"] = adapter
@@ -339,7 +407,13 @@ def load(path=PATH):
         cfg["ignore"] = [str(item)[:64] for item in ignore if isinstance(item, str) and item.strip()][:MAX_IGNORED]
     from quartermaster.alerts.drive_watch import TYPES
     from quartermaster.alerts.recon import CATEGORIES
-    from quartermaster.alerts.tones import ORDER
+    from quartermaster.alerts.tones import MY, MY_NAME, ORDER
+
+    def a_tone(tone):
+        # One of your own sounds is kept by name, even while its file is missing: it plays again once it is back.
+        return tone in ORDER or (isinstance(tone, str) and tone.startswith(MY) and
+                                 bool(MY_NAME.fullmatch(tone[len(MY):])))
+
     categories = data.get("recon_categories")
     if isinstance(categories, list):
         categories = renamed(categories)
@@ -348,6 +422,13 @@ def load(path=PATH):
         if isinstance(data.get(key), list):
             chosen = renamed(data[key], fold=key == "drive_alert_types")
             cfg[key] = [t for t in TYPES if t in chosen]
+    seen = data.get("types_version")
+    seen = seen if isinstance(seen, int) and not isinstance(seen, bool) else 0
+    for version, kinds in NEW_TYPES.items():
+        if seen < version:
+            for key, order in (("drive_alert_types", TYPES), ("recon_categories", CATEGORIES)):
+                if isinstance(data.get(key), list):
+                    cfg[key] = [k for k in order if k in cfg[key] or k in kinds]
     watch = data.get("drive_watch")
     if isinstance(watch, list):
         cfg["drive_watch"] = list(dict.fromkeys(item.strip()[:WATCH_LENGTH] for item in watch
@@ -360,10 +441,10 @@ def load(path=PATH):
     if isinstance(sounds, dict):
         from quartermaster.alerts.drive_watch import RENAMED
         for old, new in RENAMED.items():
-            if sounds.get(old) in ORDER:
+            if a_tone(sounds.get(old)):
                 for key in new:
                     sounds.setdefault(key, sounds[old])
-        cfg["drive_alert_sounds"].update((k, v) for k, v in sounds.items() if k in TYPES and v in ORDER)
+        cfg["drive_alert_sounds"].update((k, v) for k, v in sounds.items() if k in TYPES and a_tone(v))
         version = data.get("sounds_version")
         if (not isinstance(version, int) or version < 2) and sounds.get("adult") == "whistle":
             cfg["drive_alert_sounds"]["adult"] = default_sounds()["adult"]
@@ -406,7 +487,8 @@ def save(cfg, path=PATH):
         _write(_backup(path), json.dumps(old, indent=1) + "\n")
     elif old is False:
         os.replace(path, path.with_name(path.name + ".bad"))
-    saved = dict({k: cfg[k] for k in keys if k in cfg}, sounds_version=SOUNDS_VERSION)
+    saved = dict({k: cfg[k] for k in keys if k in cfg}, sounds_version=SOUNDS_VERSION,
+                 types_version=TYPES_VERSION)
     _write(path, json.dumps(saved, indent=1) + "\n")
 
 

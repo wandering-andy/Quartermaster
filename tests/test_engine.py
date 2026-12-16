@@ -353,6 +353,19 @@ def test_privacy_fence_distance_uses_diameter_and_includes_boundary(tmp_path):
     drive.cfg["privacy_fence"] = {"latitude": 0.0, "longitude": 179.999, "diameter_m": 300}
     assert drive._privacy_blocked({"valid": True, "latitude": 0, "longitude": -179.9999})
     assert not drive._privacy_blocked({"valid": True, "latitude": 0, "longitude": -179.995})
+
+
+def test_privacy_fence_filters_delayed_wifi_before_alerts(tmp_path, monkeypatch):
+    gps = FakeGPS(dict(FIX, latitude=FIX["latitude"] + 0.01))
+    fence = {"latitude": FIX["latitude"], "longitude": FIX["longitude"], "diameter_m": 200}
+    drive = Wardrive(dict(TRACK, privacy_fence=fence), gps, root=tmp_path, adapters=ADAPTERS, fleet=QuietFleet,
+                     clock=lambda: NOW, alerts=Alerts)
+    drive.start()
+    monkeypatch.setattr(drive, "_placed", lambda net, now, fix: (now, FIX))
+    drive._wifi_sink(networks(1), ADAPTERS[0])
+    assert drive.watch.wifi == []
+    assert drive.status()["wifi"] == 0
+    drive.stop()
     assert not drive._privacy_blocked(None)
     drive.stop()
 

@@ -90,9 +90,30 @@ Deep scan lines (**MON** and **DEEP**) are explained in [Deep scan](deep-scan.md
 
 | Message | Meaning |
 | --- | --- |
-| Scans Bluetooth LE and classic | All is fine. |
+| Bluetooth scanning is enabled | Linux sees the controller and the wardrive Bluetooth setting is on. |
 | Bluetooth scan is off in Settings | Turn **Settings > Bluetooth scan** on. |
-| No Bluetooth adapter found. Bluetooth devices cannot be logged. | The built-in Bluetooth is not available. Restart the Cardputer. |
+| No Bluetooth adapter found. Bluetooth devices cannot be logged. | Check whether Linux lists a controller under `/sys/class/bluetooth/`. A USB Wi-Fi adapter adds Bluetooth only if it also exposes a Bluetooth controller. |
+
+While a wardrive or Recon is running, use the controller name from Hardware in place of `hci0` below. BlueZ reports `b true` for both properties when that controller is powered and discovery is active. Repeat for each controller.
+
+```sh
+busctl --system get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered
+busctl --system get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Discovering
+```
+
+#### Built-in Bluetooth on Gh0st OS
+
+Gh0st OS ships with Bluetooth off and remembers the radio setting across restarts. If the built-in radio appears disabled, check both the OS and the app.
+
+1. In **Gh0st OS > Settings > Bluetooth**, check the first switch. Turn it on if you want Bluetooth enabled.
+2. In **Quartermaster > Settings**, check **Bluetooth scan** and **Bluetooth radio**. **USB only** excludes the built-in controller. **Auto** allows either type. **Built-in only** selects the internal one.
+3. If Bluetooth works in the OS but Quartermaster cannot access it, check **Gh0st OS > Settings > Apps > Quartermaster > Network**. For isolated apps, turning Network off also removes access to BlueZ, the Linux Bluetooth service. This permission also grants network access. After changing it, fully close and reopen Quartermaster.
+
+In 1.5.3 and 1.5.4, **Bluetooth scanning is enabled** on the Hardware screen reflects the app setting. It does not confirm that the OS has powered the radio. If the problem persists, report the exact Hardware message, the Gh0st OS and Quartermaster versions, and whether the controller appears in Gh0st OS.
+
+On Gh0st OS, the Hardware screen now distinguishes an app setting, a controller excluded by the radio choice, and a block reported by Linux. **Enabled in Quartermaster settings** describes the app preference only. A hardware block and an OS setting require different checks. The screen only reads the status.
+
+[Gh0st OS radio defaults](https://github.com/therezor/CardPuterZeroOS/blob/7c848f586df5f3fee87c8674f5f3a85508b30bc0/docs/beta.md#L74-L77) · [App permissions](https://github.com/therezor/CardPuterZeroOS/blob/7c848f586df5f3fee87c8674f5f3a85508b30bc0/docs/isolation.md#L22-L30)
 
 ### Aircraft and LoRa
 
@@ -120,10 +141,12 @@ See the message tables in [Aircraft and LoRa mesh](aircraft-and-lora.md).
 | LoRa uses the X band. Set your country in Settings. | Choose your country. |
 | No speaker found: alerts show on screen only | Alerts still show. |
 | Bluetooth is switched off: run sudo rfkill unblock bluetooth | Run that command in a terminal. |
-| Bluetooth adapter is not ready: run sudo rfkill unblock bluetooth | Run that command in a terminal. |
+| Bluetooth adapter is not ready: run sudo rfkill unblock bluetooth | Run that command in a terminal. If it stays, restart the Cardputer. |
 | No Bluetooth permission: reboot once after installing | Restart the Cardputer once. |
 | Bluetooth service (bluetoothd) is not running | Restart the Cardputer. |
 | Cannot write the log: ... | Storage is full or broken. Free some space. |
+| LOW STORAGE | Stop and save before the log volume fills. Back up older logs before freeing space. |
+| READ-ONLY STORAGE, STORAGE FULL or LOG WRITE FAILED | Stop and check the summary. Copy readable files to another device before troubleshooting the storage. Some rows may be missing. See [Recording warnings](wardrive.md#recording-warnings). |
 | Some files of this wardrive could not be removed | A wardrive was thrown away, but storage kept some of its files. They can come back as a log at the next start. Delete it on the Logs screen. |
 
 ## Stats messages
@@ -132,7 +155,8 @@ See the message tables in [Aircraft and LoRa mesh](aircraft-and-lora.md).
 | --- | --- |
 | No internet connection | The Cardputer is offline. Join Wi-Fi in the CardputerZero settings, then press **R**. The page keeps the numbers it read last. |
 | No answer in time | The site was too slow. Quartermaster asks again after a minute. |
-| The clock is not set yet | The Cardputer's clock is not set yet. Quartermaster asks again after a minute. |
+| The clock is not set yet | [Check the system clock and network time](uploads.md#wigle-clock-error). A certificate date error can also cause this message. |
+| TIME! or Check date/time for secure uploads | On CardputerZero, press **I** in Logs or go to **Settings > System clock**. [Compare the dates and check network time](uploads.md#wigle-clock-error). A site can also have an expired certificate. |
 | WiGLE did not accept the name and token | Check your WiGLE API name and token under **Settings > Keys**. |
 | WDGWars did not accept the key | Check your WDGWars API key under **Settings > Keys**. WiGLE can say the same: check its API name and token. |
 | WiGLE asks to wait a while | WiGLE allows each account only a few questions a day. Quartermaster asks again in 15 minutes. WDGWars and Wardrift can say the same. |
@@ -172,7 +196,14 @@ A site's logo that stays a lettered badge is not a fault. The WiGLE and WDGWars 
 
 **The phone setup page says "Not on a network".** Join Wi-Fi in the CardputerZero settings first. The screen updates by itself.
 
-**Uploads do not go out.** Check the Uploads screen (**U**). See [Uploads](uploads.md#common-upload-messages).
+**Uploads do not go out.** Check the line over the Logs screen (**L**), then its upload sites (**S**). See [Uploads](uploads.md#common-upload-messages).
+
+**WiGLE stays orange and the key test reports a clock error.** [Check network time and retry the saved log](uploads.md#wigle-clock-error). Keep your existing key and log.
+
+**Alerts break up during a wardrive but previews sound clean.** Note the tone, volume, connected adapters and
+whether external power changes it. A test must include an active wardrive: an idle preview cannot check playback
+under scanning load. Playback now starts before the detector lowers its CPU priority, while detection itself
+continues to run in the background. The volume settings and emergency warning priorities are unchanged.
 
 **The AppStore shows "not found" right after a release.** This has been seen when a new version had just come out. Wait a few minutes and try again.
 
@@ -208,7 +239,7 @@ See also [Troubleshooting](../diy.md#troubleshooting) in the DIY guide.
 | USB power: about X of Y mA. Estimate. Within what the Pi's USB ports give. | All fits. |
 | Connect the Pi and phone to the same network. | The phone setup screen says this while the Pi is not on a network. See [Uploads](uploads.md#on-a-diy-raspberry-pi). |
 
-**Stats messages** are the same on a Pi. To join a network, [log in to the Pi](../diy.md#log-in) and run `sudo nmtui`. To ask a site again, press **K3** and choose **Refresh**.
+**Stats messages** are the same on a Pi. To join a network, [log in to the Pi](../diy.md#log-in) and run `sudo nmtui`. To ask a site again, hold **K3** and choose **Refresh**.
 
 **Messages that ask you to restart, update or reinstall.** On a Pi, do this:
 
@@ -216,7 +247,7 @@ See also [Troubleshooting](../diy.md#troubleshooting) in the DIY guide.
 | --- | --- |
 | Restart the Pi once | Restart the Pi with `sudo reboot`. |
 | Update Quartermaster | Install the newest Pi package, as **Updating** under [Good to know](../diy.md#good-to-know) in the DIY guide shows. Run only step 3 of the manual install, then restart the Pi. |
-| Reinstall Quartermaster | Run the commands of step 3 of the [manual install](../diy.md#assemble-and-install-manually), but type the last one with `--reinstall`: `sha256sum --check SHA256SUMS && sudo apt install --reinstall ./quartermaster-pi_1.4.23_all.deb`. Without it, apt does nothing when this version is already installed. Then restart the Pi. |
+| Reinstall Quartermaster | Run the commands of step 3 of the [manual install](../diy.md#assemble-and-install-manually), but type the last one with `--reinstall`: `sha256sum --check SHA256SUMS && sudo apt install --reinstall ./quartermaster-pi_1.5.5_all.deb`. Without it, apt does nothing when this version is already installed. Then restart the Pi. |
 | Radio helper not found. Reinstall the Pi package from GitHub. | Switch the radio helper on with `sudo systemctl enable --now quartermaster-radio.socket`. If the message stays, reinstall the Pi package as the line above shows. |
 
 **Quartermaster closed.** After **Quit** on the menu, Quartermaster stays closed until the Pi starts again. Restart the Pi to open it. If Quartermaster stops because of an error, it opens again by itself after a few seconds.
